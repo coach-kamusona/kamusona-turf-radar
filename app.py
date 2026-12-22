@@ -27,6 +27,8 @@ from scoring import POIDS_PAR_DEFAUT, calculer
 from simulation import N_SIMULATIONS, probabilites, signaux, signaux_arriere, simuler
 from radar_hidden import classer as classer_hidden, collect_live as charger_hidden, before_start, evaluation
 import performance as perf
+from radar_schema import active as snapshot_actifs, stamp as snapshot_date, validate as snapshot_validate
+from pmu_live import norm as nom_normalise
 
 NOM_APP = "Kamusona Turf Radar"       # nom de l'appli : à changer ici seulement (ex. "K-Turf")
 SOUS_TITRE = "Analyse hippique · recherche des chevaux négligés · méthodes de la famille Kamusona"
@@ -1093,7 +1095,7 @@ def _performance_calc(course, partants, hidden, snapshot, day, minute, _now):
 
 def analyser_performance(course, partants):
     live=not mode_demo and course.get("reunion")!="P" and analyse_avant_depart(course,jour,partants)
-    snapshot=st.session_state.get("hidden_snapshots",{}).get(cle_hidden(course)) if live else None
+    snapshot=snapshot_live_valide(course,partants) if live else None
     try:
         hidden=analyse_hidden(course,partants)["candidates"]
     except Exception:
@@ -1143,7 +1145,7 @@ def panneau_performance(course,partants):
                   **{k:round(100*v,1) if v is not None else None for k,v in x["factors"].items()}}
                  for x in r["rows"]]
         st.dataframe(pd.DataFrame(columns),hide_index=True,use_container_width=True)
-        st.caption("Critère inconnu : contribution neutre. Les notes ne sont pas des probabilités calibrées. Charger les performances détaillées dans Radar Hidden Horse pour enrichir les conditions avant départ.")
+        st.caption("Critère inconnu : contribution neutre. Les notes ne sont pas des probabilités calibrées. Les historiques avant départ se chargent automatiquement à l’ouverture ; Radar Hidden Horse permet de réessayer.")
         st.write({k:f"{100*v:.0f} %" for k,v in r["weights"].items()})
 
 def afficher_analyse(course: dict, partants: list[dict], poids: dict, poids_marche: float):
@@ -1309,6 +1311,8 @@ with st.sidebar:
     jour = st.date_input("Date", value=aujourdhui, format="DD/MM/YYYY")
     if st.button("🔄 Actualiser les données", use_container_width=True):
         st.cache_data.clear()
+        st.session_state.pop("hidden_snapshots",None)
+        st.session_state.pop("hidden_attempts",None)
         st.rerun()
     with st.expander("⚙️ Réglages — clique pour voir"):
         st.caption("Déjà bien réglé par défaut : n'y touche que si tu sais ce que tu fais.")
@@ -2189,21 +2193,87 @@ def analyse_hidden(course,partants):
     texte=st.session_state.get(f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}","")
     # Never pass an expired live snapshot into the strict pre-start model.
     # Retrospective mode uses the independent technical calculation on currently available data.
-    snapshot=st.session_state.get("hidden_snapshots",{}).get(cle_hidden(course)) if live else None
+    snapshot=snapshot_live_valide(course,partants) if live else None
     return _hidden_result(partants,tech,texte,snapshot)
 
+def identite_partants(partants):
+    """Signature des partants actifs : réutilisation uniquement pour le même peloton."""
+    return tuple(sorted((int(float(p["num"])),nom_normalise(p.get("nom")))
+                        for p in partants if p.get("num") is not None and not p.get("non_partant")))
+
+def snapshot_live_valide(course,partants,snapshot=None):
+    """N'expose jamais une capture incompatible ou hors délai aux deux moteurs."""
+    if mode_demo or course.get("reunion")=="P" or not analyse_avant_depart(course,jour,partants):
+        return None
+    if snapshot is None:
+        snapshot=st.session_state.get("hidden_snapshots",{}).get(cle_hidden(course))
+    if not snapshot:
+        return None
+    try:
+        snapshot_validate(snapshot)
+        maintenant=dt.datetime.now(PARIS_TZ)
+        if snapshot.get("race_id")!=cle_hidden(course) or not snapshot_date(snapshot["as_of"])<=maintenant<snapshot_date(snapshot["start_at"]):
+            return None
+        if snapshot_date(snapshot["start_at"]).astimezone(PARIS_TZ).replace(second=0,microsecond=0)!=depart_de(course,jour):
+            return None
+        if tuple(sorted((int(h["num"]),nom_normalise(h.get("nom"))) for h in snapshot_actifs(snapshot)))!=identite_partants(partants):
+            return None
+        return snapshot
+    except (ValueError,TypeError,KeyError,OverflowError):
+        return None
+
+def charger_historiques_auto(course,partants,forcer=False):
+    """Une tentative par course/peloton dans la session ; relance explicite possible."""
+    if mode_demo or course.get("reunion")=="P" or not analyse_avant_depart(course,jour,partants):
+        return None
+    cle=cle_hidden(course)
+    bank=st.session_state.setdefault("hidden_snapshots",{})
+    essais=st.session_state.setdefault("hidden_attempts",{})
+    identite=(course.get("heure"),identite_partants(partants))
+    ancien=essais.get(cle,{})
+    existant=snapshot_live_valide(course,partants)
+    if not forcer and (existant or ancien.get("identite")==identite):
+        return existant
+    # Invalidate old data before fetching; do not loop on a failed or empty response.
+    bank.pop(cle,None)
+    essais[cle]={"identite":identite,"message":None}
+    try:
+        with st.spinner("🟠 Chargement automatique des performances détaillées PMU…" if not forcer else "🟠 Actualisation des performances détaillées PMU…"):
+            brut=charger_hidden(jour,int(course["reunion"]),int(course["course"]))
+            capture=snapshot_live_valide(course,partants,brut)
+            if capture is None:
+                raise ValueError("Capture incompatible avec les partants ou le délai avant départ.")
+        bank[cle]=capture
+        essais[cle]["message"]=capture.get("history_notice")
+        return capture
+    except Exception as e:
+        essais[cle]["message"]=f"Historiques non disponibles ({type(e).__name__})."
+        return None
+
 def panneau_hidden(course,partants):
+    live=not mode_demo and course.get("reunion")!="P" and analyse_avant_depart(course,jour,partants)
+    if live:
+        capture=charger_historiques_auto(course,partants)
+        # Keep retry outside the expander: visible on mobile and processed before Performance.
+        if st.button("🔄 Recharger les performances détaillées PMU",key="hh_"+cle_hidden(course)):
+            capture=charger_historiques_auto(course,partants,forcer=True)
+        if not analyse_avant_depart(course,jour,partants):
+            capture=None
+            st.info("Départ atteint pendant le chargement : consultation rétrospective seulement.")
+        else:
+            total=len(identite_partants(partants))
+            n=sum(any(p.get("discipline")==capture["discipline"] for p in h.get("history",[]))
+                  for h in snapshot_actifs(capture)) if capture else 0
+            if total and n==total:
+                st.success(f"🟢 Historiques détaillés disponibles : {n}/{total} chevaux. Performance et Hidden Horse enrichis.")
+            elif n:
+                st.warning(f"🟠 Historiques partiels : {n}/{total} chevaux. Critères inconnus neutres.")
+            else:
+                st.warning(f"🔴 Historiques détaillés indisponibles : 0/{total}. Analyse technique disponible sans historique détaillé.")
+            notice=st.session_state.get("hidden_attempts",{}).get(cle_hidden(course),{}).get("message")
+            if notice:
+                st.caption(notice+" Tu peux réessayer avec le bouton ci-dessus.")
     with st.expander("🔬 Radar Hidden Horse — historiques et critères"):
-        depart=depart_de(course,jour)
-        if not mode_demo and course.get("reunion")!="P" and analyse_avant_depart(course,jour,partants):
-            if st.button("🔄 Charger les performances détaillées PMU",key="hh_"+cle_hidden(course)):
-                bank=st.session_state.setdefault("hidden_snapshots",{})
-                bank.pop(cle_hidden(course),None)
-                try:
-                    with st.spinner("Lecture des performances détaillées…"):
-                        bank[cle_hidden(course)]=charger_hidden(jour,int(course["reunion"]),int(course["course"]))
-                except Exception as e:
-                    st.warning(f"Historiques indisponibles : {e}. Mode technique sans historiques.")
         if not mode_demo and course.get("reunion")!="P" and not analyse_avant_depart(course,jour,partants):
             st.caption("🔁 Radar technique rétrospectif : données actuelles. La capture détaillée avant départ n'est pas recréée.")
         try:
