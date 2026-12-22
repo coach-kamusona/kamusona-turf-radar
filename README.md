@@ -1,3 +1,7 @@
+# Kamusona Turf Radar
+
+**Mise à jour du 22 décembre 2026 :** voir [README_MISE_A_JOUR.md](README_MISE_A_JOUR.md) pour les instructions de mise à jour, les changements et limites. Les documents historiques ci-dessous décrivent des éditions précédentes.
+
 # 🏇 Simulateur Quinté — prototype personnel
 
 **Créé par Coach Kamusona** · © 2026 Coach Kamusona — Tous droits réservés.

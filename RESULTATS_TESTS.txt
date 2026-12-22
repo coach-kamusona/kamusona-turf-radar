@@ -1,4 +1,4 @@
-..............................................................           [100%]
+....................................................................     [100%]
 =============================== warnings summary ===============================
 ../../../../opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/anyio/pytest_plugin.py:14
   /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/anyio/pytest_plugin.py:14: PytestRemovedIn10Warning: _pytest.python.CallSpec2 has been renamed to CallSpec.
@@ -8,8 +8,8 @@
     from _pytest.python import CallSpec2
 
 tests/test_radar.py::test_radar_moteur_et_vide
-  /workspace/scratch/54fa9510efe4/Radar_AutoHist/consensus.py:217: FutureWarning: Downcasting object dtype arrays on .fillna, .ffill, .bfill is deprecated and will change in a future version. Call result.infer_objects(copy=False) instead. To opt-in to the future behavior, set `pd.set_option('future.no_silent_downcasting', True)`
+  /workspace/scratch/54fa9510efe4/Radar_Claude/consensus.py:217: FutureWarning: Downcasting object dtype arrays on .fillna, .ffill, .bfill is deprecated and will change in a future version. Call result.infer_objects(copy=False) instead. To opt-in to the future behavior, set `pd.set_option('future.no_silent_downcasting', True)`
     df["_cote_tri"] = df["cote"].fillna(9999.0)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-62 passed, 2 warnings in 15.32s
+68 passed, 2 warnings in 26.35s

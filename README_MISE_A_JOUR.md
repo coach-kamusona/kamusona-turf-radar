@@ -1,0 +1,77 @@
+# Kamusona Turf Radar — mise à jour après audit Claude
+© 2026 Coach Kamusona — Tous droits réservés.
+
+Date : 22 décembre 2026. Base : édition historiques automatiques (62 tests).
+Le nom de l'application, les couleurs de la marque, le dépôt et l'URL ne changent pas.
+
+## Installation dans le dépôt existant
+Décompresser l'archive CORRECTIF_5_FICHIERS. Dans le dépôt GitHub de Radar (et non
+celui de Turf), branche déjà déployée, choisir Add file > Upload files, sélectionner
+les 5 fichiers Python à la racine, puis Commit changes. Accepter le remplacement
+des anciens fichiers. Ne pas importer le ZIP lui-même. Ne pas supprimer les autres
+moteurs ni requirements.txt. Le dépôt doit déjà être celui de l'édition Performance/
+historiques automatiques. Si le dépôt est plus ancien, utiliser plutôt l'archive complète
+et préserver les fichiers supplémentaires existants. Streamlit : Manage app > Reboot
+app si nécessaire. Python 3.12. Exécution locale : pip install -r requirements.txt,
+puis python -m streamlit run app.py. Tests : python -m pip install pytest,
+puis python -m pytest -q.
+
+## Changements
+- app.py : une seule zone Mon ticket (7 styles, dont Performance), variantes familiales
+  et remplaçant, Gaby conservé. Pour Équilibré, Surprises et Pair/Impair, la zone principale
+  affiche les variantes du nouveau moteur ; les anciens détails restent accessibles.
+  Trois cartes Performance au maximum hors volets ; Simple/Couplé identiques regroupés
+  en précisant les objectifs distincts. Radar principal résumé visible, radar presse
+  secondaire replié. Fiches prometteuses et autres détails repliés. Tickets IA renommés.
+- pmu_live.py : le lecteur réutilise le programme et les partants déjà normalisés.
+  Il interroge seulement l'endpoint de performances détaillées. Budget d'attente 4,5 s
+  pour cet enrichissement ; fallback technique, 4 tâches simultanées maximum côté
+  serveur. Les demandes lentes peuvent continuer en arrière-plan sans modifier l'UI.
+- app.py : historiques réutilisés dix minutes par course/peloton dans la session,
+  invalidés si identité ou horaire change ; relance possible. Cotes lues sur les partants
+  courants (cache partants 5 minutes, programme 10 minutes). Actualisation au prochain
+  rerun : il n'y a pas de polling permanent d'une page inactive. L'heure de collecte et
+  le nombre de chevaux dont l'historique est exploitable sont indiqués. Pas de garantie
+  que tous les critères soient remplis même lorsque n/N est complet.
+- app.py : capture avant départ effectuée automatiquement à l'ouverture, remplacée à la
+  réouverture ou si les données suivies changent, jamais recalculée après départ.
+  Conservation en session ; export/rechargement CSV identique. Les courses non ouvertes
+  n'ont pas de capture. Les analyses rétrospectives restent possibles, mais ne sont pas
+  des pronostics prospectifs et ne comptent pas dans le comparatif prospectif.
+- performance.py : au lieu de choisir la combinaison maximale observée dans un tirage,
+  calcul déterministe des probabilités marginales de rang du modèle exponentiel avec
+  risque d'élimination indépendant (quadrature de Gauss-Laguerre, 64 points).
+  Prend les meilleures marges de l'objectif sportif (ex. top 5 pour Quinté) ; pour
+  un objectif ordonné, trie ensuite par probabilité de victoire. Les 10 000 tirages
+  distincts servent uniquement aux fréquences conjointes affichées ; elles peuvent
+  varier avec la graine. Ce choix n'est pas une optimisation garantie de la probabilité
+  conjointe ni de l'espérance de gain.
+- simulation.py : une cote absente n'annule plus les autres. Poids de marché minimal
+  connu attribué aux absentes, puis renormalisation. Si plus de 50 % manquent, marché
+  ignoré. Une hypothèse prudente, et non une estimation réelle de la cote absente.
+- radar_hidden.py : pas de candidat caché avec cote inconnue ou inférieure à 6,
+  ni dans les deux bases IA ou deux bases techniques. Jusqu'à trois profils qualifiés,
+  sans remplissage artificiel. Critères sportifs et signes de sous-reconnaissance
+  conservés. Le radar presse secondaire n'alimente pas ces tickets.
+- tests/test_consultation.py, tests/test_hidden_v49.py, tests/test_performance.py :
+  adaptation des tests d'interface et ajout de régressions.
+
+## Vérification et limites
+Consulter RESULTATS_TESTS.txt pour la sortie complète. Tests locaux Python 3.12 et
+Streamlit AppTest avec PMU simulé. Pas de déploiement sur le compte, pas de test réseau
+PMU en production, ni de validation sur téléphone réel. Le délai de 4,5 s concerne
+seulement l'enrichissement historique, pas le chargement du programme et des partants.
+Les changements de non-partants sont détectés dès que le flux actualisé les expose.
+Une archive exportée doit être gardée si la session disparaît ; l'export reste sous
+le volet Pronostics gardés avant le départ. Aucun nouvel accès privé ni pari automatique.
+Les simulations restent des hypothèses non calibrées. 20–30 courses archivées avant
+départ constituent un premier essai exploratoire, pas une preuve d'avantage ; comparer
+les méthodes sur les mêmes courses et sur un échantillon beaucoup plus grand.
+
+Résultat final : 68 tests réussis, 0 échec, 2 avertissements de dépendances
+(anyio/pytest et pandas dans consensus.py), compilation Python réussie.
+Les 10 graines ont donné exactement le même Quinté Performance sur le cas
+synthétique de 17 partants. Vérifiés également : absence de cote partielle/
+majoritaire, exclusion des favoris et bases, succès/échec/lenteur de collecte,
+une seule requête d'historique, expiration à dix minutes, changement de peloton
+et capture figée après départ.

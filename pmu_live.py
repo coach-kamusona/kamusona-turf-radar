@@ -181,3 +181,52 @@ def official_arrival(course):
     flat=[x for g in cleaned for x in g]
     if len(flat)!=len(set(flat)):return None
     return {"race_id":course["race_id"],"groups":cleaned,"order":flat,"known_at":datetime.now(timezone.utc).isoformat(),"status":course["status"],"official":True}
+
+def collect_loaded(day, course, partants):
+    """Reuse the already-loaded programme/participants; one history endpoint only."""
+    from datetime import datetime, time
+    now=datetime.now(timezone.utc)
+    h,m=map(int,course["heure"].split(":"))
+    start=datetime.combine(day,time(h,m),tzinfo=PARIS)
+    if now>=start or course.get("terminee") or course.get("arrivee") or not statut_avant_depart(course.get("statut_pmu"),course.get("categorie_statut_pmu")):
+        raise ValueError("Course hors délai")
+    disc=DISC.get(str(course.get("discipline","")).upper().replace("É","E").replace("È","E"))
+    if not disc: raise ValueError("Discipline inconnue")
+    r,c=int(course["reunion"]),int(course["course"])
+    horses=[]
+    for p in partants:
+        if p.get("place") not in (None,0,"0",""):raise ValueError("Arrivée déjà renseignée")
+        n=num(p.get("num"))
+        if n is None or n<1 or n!=int(n):continue
+        horses.append({"num":int(n),"nom":p.get("nom") or "?","musique":p.get("musique") or "",
+                       "non_partant":bool(p.get("non_partant")),"driver":p.get("jockey"),"trainer":p.get("entraineur"),
+                       "equipment":p.get("deferre") or ("OEILLERES" if p.get("oeilleres") else None),
+                       "observed_at":now.isoformat()})
+    race={"race_id":f"{day.isoformat()}-R{r}C{c}","start_at":start.isoformat(),"as_of":now.isoformat(),
+          "discipline":disc,"track":course.get("hippodrome"),"distance":course.get("distance"),"ground":course.get("terrain"),
+          "category":course.get("categorie"),"price":course.get("prix"),"runners":horses,"press":[]}
+    raw=request_json(f"https://online.turfinfo.api.pmu.fr/rest/client/61/programme/{day.strftime('%d%m%Y')}/R{r}/C{c}/performances-detaillees/pretty")
+    now=datetime.now(timezone.utc)
+    race["as_of"]=now.isoformat()
+    enrich_history(race,raw,now)
+    return validate(race)
+
+# A timeout releases the UI, not necessarily the underlying socket. Bound outstanding jobs.
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from threading import BoundedSemaphore
+_HIST_POOL=ThreadPoolExecutor(max_workers=4,thread_name_prefix="pmu-hist")
+_HIST_SLOTS=BoundedSemaphore(4)
+
+def bounded_history(fn,*args,timeout=4.5):
+    if not _HIST_SLOTS.acquire(blocking=False):
+        raise TimeoutError("Chargements déjà en cours")
+    try:
+        job=_HIST_POOL.submit(fn,*args)
+    except Exception:
+        _HIST_SLOTS.release()
+        raise
+    job.add_done_callback(lambda _: _HIST_SLOTS.release())
+    try:return job.result(timeout=timeout)
+    except FutureTimeout:
+        job.cancel()
+        raise TimeoutError("Délai historiques dépassé")

@@ -29,7 +29,7 @@ def before_start(archive,depart):
     try:return stamp(archive["horodatage"])<depart
     except (ValueError,TypeError,KeyError):return False
 
-def classer(partants,tech:pd.DataFrame,press="",snapshot=None,now=None):
+def classer(partants,tech:pd.DataFrame,press="",snapshot=None,now=None,bases=()):
     """Return all evidence and up to three justified candidates. No forced fill."""
     now=now or datetime.now(timezone.utc)
     hs={int(p["num"]):p for p in partants if p.get("num") is not None and not p.get("non_partant")}
@@ -40,6 +40,7 @@ def classer(partants,tech:pd.DataFrame,press="",snapshot=None,now=None):
         p5=num(r.get("p_top5"));p2=num(r.get("p_top2"))
         if p5 is None or p2 is None or not 0<=p2<=p5<=1:continue
         rows[n]={"p35":p5-p2,"p5":p5,"p2":p2,"history":0,"coverage":None,"features":{}}
+    bases=set(bases) | set(sorted(rows,key=lambda n:(-rows[n]["p2"],n))[:2])
     valid=set(rows)
     if not valid or len(valid)<3:return {"rows":[],"candidates":[],"sources":0,"historical":False}
     historical=False
@@ -56,11 +57,9 @@ def classer(partants,tech:pd.DataFrame,press="",snapshot=None,now=None):
             for r in a["rows"]:
                 rows[r["num"]]={"p35":r["p_place3_5"],"p5":r["p_top5"],"p2":r["p_top2"],
                                 "history":r["history_count"],"coverage":r["confidence"],"features":r["features"]}
-        quotes={n:cote(sh[n].get("odds")) for n in valid}
-        refs={n:next((cote(q["odds"]) for q in sh[n].get("odds_history",[]) if q.get("kind")=="dernierRapportReference"),None) for n in valid}
-    else:
-        quotes={n:cote(hs[n].get("cote")) for n in valid}
-        refs={n:cote(hs[n].get("cote_ref")) for n in valid}
+    # Always use the current participant feed for odds; historical snapshot is sporting context.
+    quotes={n:cote(hs[n].get("cote")) for n in valid}
+    refs={n:cote(hs[n].get("cote_ref")) for n in valid}
     # Refuse unknown horse numbers; discard empty sources after removal of non-runners.
     raw=lire_pronos(press)
     known=set(hs)|{int(p["num"]) for p in partants if p.get("num") is not None and p.get("non_partant")}
@@ -91,7 +90,7 @@ def classer(partants,tech:pd.DataFrame,press="",snapshot=None,now=None):
         odds_long=quotes[n] is not None and quotes[n]>=8
         evidence=press_omitted or market_under or (not market_ok and odds_long)
         # Strong sporting signs alone without verified neglect are observations, not classified outsiders.
-        qualifies=bool(evidence and (technical or repeat or progress or rebound or context))
+        qualifies=bool(n not in bases and quotes[n] is not None and quotes[n]>=6 and evidence and (technical or repeat or progress or rebound or context))
         signs=[]
         if repeat:signs.append("🎯 Régularité 3–5")
         if progress:signs.append("📈 Progression")

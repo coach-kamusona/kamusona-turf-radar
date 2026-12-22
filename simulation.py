@@ -39,7 +39,7 @@ def probabilites(df: pd.DataFrame, poids_marche: float = 0.5,
 
     poids_marche = 0 : modèle seul, les cotes ne sont pas lues.
     Les cotes manquantes (le matin, ou un cheval sans cote) ne bloquent jamais le calcul :
-    si une cote manque, seul le modèle technique est utilisé pour toute la course.
+    une cote absente reçoit le poids de marché minimal connu ; marché ignoré si plus de la moitié manque.
     """
     if df.empty:
         return np.array([], dtype=float)
@@ -64,9 +64,10 @@ def probabilites(df: pd.DataFrame, poids_marche: float = 0.5,
 
     cotes = pd.to_numeric(df["cote"], errors="coerce").to_numpy(dtype=float)
     valides = np.isfinite(cotes) & (cotes > 1.0)
-    if not valides.all():
+    if not valides.any() or valides.sum()*2 < len(valides):
         return p_modele
     inv = np.where(valides, 1.0 / np.where(valides, cotes, 2.0), np.nan)
+    inv = np.where(valides, inv, np.min(inv[valides]))
     p_marche = _normaliser(inv)
     # Mélange en « log » (comme Benter) : P ∝ P_modèle^(1-a) × P_marché^a
     return _normaliser(np.exp((1.0 - pm) * np.log(p_modele) + pm * np.log(p_marche)))

@@ -127,27 +127,51 @@ def _counts(orders, game):
             for seq in combinations(sorted(valid),k): counts[seq]+=1
     return counts
 
-def _choose(counter, priority, required=None, min_hidden=0, ordered=False):
-    ranks={n:i for i,n in enumerate(priority)}
-    usable=[(seq,c) for seq,c in counter.items() if len(set(seq)&(required or set()))>=min_hidden]
-    if not usable: return []
-    seq,_=min(usable,key=lambda pair:(-pair[1],sum(ranks.get(n,999) for n in pair[0]),pair[0]))
-    return list(seq) if ordered else sorted(seq,key=lambda n:ranks.get(n,999))
+def _rank_marginals(rows):
+    """Deterministic quadrature of the exponential race with independent withdrawals.
+    Conditional on horse i surviving and its exponential finish time t, the number
+    of rivals ahead follows a Poisson-binomial distribution. No sampling noise.
+    """
+    nodes,weights=np.polynomial.laguerre.laggauss(64)
+    logits=np.array([5*(r["score"]-.5) for r in rows])
+    rates=np.exp(logits-logits.max())
+    alive=1-np.array([r["risk"] for r in rows])
+    for i,r in enumerate(rows):
+        dp=np.zeros((len(nodes),5));dp[:,0]=1.
+        for j in range(len(rows)):
+            if i==j: continue
+            q=alive[j]*(-np.expm1(-nodes*rates[j]/rates[i]))
+            new=dp*(1-q[:,None])
+            new[:,1:]+=dp[:,:-1]*q[:,None]
+            dp=new
+        cumul=np.cumsum(dp,axis=1)
+        for k in range(1,6):
+            r[f"top{k}"]=float(np.clip(alive[i]*np.dot(weights,cumul[:,k-1]),0,1))
 
-def analyse(course, partants, hidden=(), snapshot=None, day=None, now=None, simulations=10000):
+def _choose(rows, game, required=None, min_hidden=0):
+    _,_,k,top,ordered=game
+    priority=sorted(rows,key=lambda r:(-r[f"top{top}"],-r["top1"],r["num"]))
+    picks=[r for r in priority if r["num"] in (required or set())][:min_hidden]
+    if len(picks)<min_hidden: return []
+    chosen={r["num"] for r in picks}
+    picks=(picks+[r for r in priority if r["num"] not in chosen])[:k]
+    if ordered: picks.sort(key=lambda r:(-r["top1"],r["num"]))
+    else: picks.sort(key=lambda r:(-r[f"top{top}"],-r["top1"],r["num"]))
+    return [r["num"] for r in picks]
+
+def analyse(course, partants, hidden=(), snapshot=None, day=None, now=None, simulations=10000, seed=42):
     rows,prof=score_runners(course,partants,snapshot,day,now)
     nums=[r["num"] for r in rows]
     if len(nums)<2 or not any(r["coverage"]>0 for r in rows):
         return {"rows":rows,"profile":prof,"games":[],"tickets":{},"weights":PROFILES[prof],"simulations":0}
-    cfg=Config(simulations=simulations)
+    _rank_marginals(rows)
+    # Independent simulation is for displaying the empirical joint frequency only.
+    cfg=Config(simulations=simulations,seed=seed)
     batches=[]
     a=np.asarray(nums)
     for indices,_ in draw_orders([5*(r["score"]-.5) for r in rows],[r["risk"] for r in rows],cfg):
         batches.append(np.where(indices>=0,a[np.maximum(indices,0)],-1))
     orders=np.concatenate(batches)
-    for r in rows:
-        mask=orders==r["num"]
-        for k in (1,2,3,4,5): r[f"top{k}"]=float(mask[:,:k].any(axis=1).mean())
     priority=[r["num"] for r in sorted(rows,key=lambda x:(-x["top1"],-x["score"],x["num"]))]
     rows.sort(key=lambda r:priority.index(r["num"]))
     games=available_games(course,len(nums))
@@ -168,11 +192,11 @@ def analyse(course, partants, hidden=(), snapshot=None, day=None, now=None, simu
     for game in games:
         _,label,k,top,ordered=game
         counts=_counts(orders,game)
-        picks=_choose(counts,priority,ordered=ordered)
+        picks=_choose(rows,game)
         if picks: tickets[f"Performance · {label}"]=picks
         if hidden:
             quota=min(len(hidden),3 if k==5 else 2 if k==4 else 1,k)
-            picks=_choose(counts,priority,hidden,quota,ordered)
+            picks=_choose(rows,game,hidden,quota)
             if picks: tickets[f"Hidden Horse · {label}"]=picks
         for variant in ("strict","mixte"):
             if not family: continue
