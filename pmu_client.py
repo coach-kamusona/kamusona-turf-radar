@@ -161,6 +161,7 @@ def lister_courses(reunions: list[dict]) -> list[dict]:
                 "corde": _corde(c.get("corde")),
                 "heure": _heure(c.get("heureDepart")),
                 "paris": sorted(paris),
+                "types_paris": [str(p.get("typePari") or "").upper() for p in (c.get("paris") or [])],
                 "quinte": "QUINTE" in paris,
                 "terminee": str(c.get("statut", "")).startswith("FIN")
                             or bool(c.get("ordreArrivee")),
@@ -226,11 +227,11 @@ def normaliser_partant(p: dict) -> dict:
         "jockey": (p.get("driver") or p.get("jockey") or "").title(),
         "entraineur": (p.get("entraineur") or "").title(),
         "musique": p.get("musique") or "",
-        "courses": p.get("nombreCourses") or 0,
-        "victoires": p.get("nombreVictoires") or 0,
-        "places": p.get("nombrePlaces") or 0,
+        "courses": p.get("nombreCourses"),
+        "victoires": p.get("nombreVictoires"),
+        "places": p.get("nombrePlaces"),
         # Le PMU donne les gains en centimes
-        "gains_carriere": (gains.get("gainsCarriere") or 0) / 100,
+        "gains_carriere": gains["gainsCarriere"] / 100 if isinstance(gains.get("gainsCarriere"), (int, float)) else None,
         "cote": cote,
         "cote_ref": reference.get("rapport"),  # cote de référence (souvent celle du matin)
         "non_partant": est_non_partant(p),

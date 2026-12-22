@@ -26,6 +26,7 @@ from methode_frere import PARIS_FRERE, REGLES, composer, filtre_parite, lire_pro
 from scoring import POIDS_PAR_DEFAUT, calculer
 from simulation import N_SIMULATIONS, probabilites, signaux, signaux_arriere, simuler
 from radar_hidden import classer as classer_hidden, collect_live as charger_hidden, before_start, evaluation
+import performance as perf
 
 NOM_APP = "Kamusona Turf Radar"       # nom de l'appli : à changer ici seulement (ex. "K-Turf")
 SOUS_TITRE = "Analyse hippique · recherche des chevaux négligés · méthodes de la famille Kamusona"
@@ -55,7 +56,7 @@ DEFAUT_COURSE = {
     "reunion": "?", "course": "?", "hippodrome": "", "pays": "", "pays_nom": "",
     "drapeau": "🌍", "france": True, "nom": "", "discipline": "", "distance": None,
     "partants": None, "prix": None, "terrain": "", "corde": "", "heure": "?",
-    "paris": [], "quinte": False, "terminee": False,
+    "paris": [], "quinte": False, "terminee": False, "arrivee": [], "arrivee_officielle": False, "arrivee_ex_aequo": False,
 }
 
 CSS = f"""
@@ -1085,6 +1086,66 @@ def plie(titre: str, cle: str) -> bool:
     """v48 : section repliée (doublon de 🎟️ Mon ticket) — on l'ouvre d'un clic."""
     return st.toggle(f"{titre} — clique pour voir", value=False, key=f"plie_{cle}")
 
+@st.cache_data(ttl=45, show_spinner=False, max_entries=30)
+def _performance_calc(course, partants, hidden, snapshot, day, minute, _now):
+    return perf.analyse(course, partants, hidden=hidden, snapshot=snapshot,
+                        day=day, now=_now)
+
+def analyser_performance(course, partants):
+    live=not mode_demo and course.get("reunion")!="P" and analyse_avant_depart(course,jour,partants)
+    snapshot=st.session_state.get("hidden_snapshots",{}).get(cle_hidden(course)) if live else None
+    try:
+        hidden=analyse_hidden(course,partants)["candidates"]
+    except Exception:
+        hidden=[]
+    maintenant=dt.datetime.now(PARIS_TZ)
+    # Cache only within minute; strict snapshot acceptance also checks race deadline.
+    return _performance_calc(course,partants,tuple(hidden),snapshot,jour.isoformat(),maintenant.strftime("%Y%m%d%H%M"),maintenant)
+
+def panneau_performance(course,partants):
+    st.markdown('<div class="ck-h2">🏇 Kamusona Performance <span class="ck-par">sport indépendant</span></div>',unsafe_allow_html=True)
+    try:
+        r=analyser_performance(course,partants)
+    except (ValueError,TypeError,KeyError) as err:
+        st.warning(f"Performance indisponible : {err}")
+        return
+    if not r["tickets"]:
+        st.caption("Pas de ticket Performance : données sportives insuffisantes ou jeux non confirmés.")
+        return
+    hist=sum(x["history"]>0 for x in r["rows"])
+    st.caption(f"Profil {r['profile']} · {r['simulations']:,} simulations · sans cotes pour Performance · historiques détaillés : {hist}/{len(r['rows'])}".replace(",", " "))
+    st.caption("Fréquences dans les mêmes simulations que la sélection, non calibrées. Objectifs sportifs, pas rapports PMU. Pour le placé : top 3 à partir de 8 partants, top 2 sinon (objectif de comparaison, pas règle universelle de paiement).")
+    families=[f for f in perf.FAMILIES if any(k.startswith(f+" · ") for k in r["tickets"])]
+    chosen=st.selectbox("Moteur des tickets",families,key="perf_moteur_"+cle_hidden(course))
+    colors={n:c for _,n,_,c,_,_ in TICKETS}
+    cards=[]
+    for _,label,k,top,ordered in r["games"]:
+        seq=r["tickets"].get(f"{chosen} · {label}")
+        if not seq: continue
+        frequence=r["frequencies"].get(f"{chosen} · {label}",0)
+        detail=f"Top {top} · "+("ordre exact" if ordered else "sans ordre")+f" · {100*frequence:.1f} % simulé"
+        c=colors.get(label,colors.get(label.split()[0],BLEU_FONCE))
+        chips="".join(f'<span class="ck-num">{n}</span>' for n in seq)
+        cards.append(f'<div class="ck-ticket" style="background:{c}"><div class="n">{esc(label)}</div><div class="e">{detail}</div>{chips}</div>')
+    st.markdown('<div class="ck-tickets">'+"".join(cards)+'</div>',unsafe_allow_html=True)
+    if chosen.startswith("Family"):
+        st.caption("Méthode familiale originale pour ses jeux natifs ; autres jeux dérivés de son ordre de sélection.")
+    if chosen=="Hidden Horse":
+        st.caption("Variantes sportives avec profils détectés par le radar. Aucun remplissage artificiel si aucun scénario n'est disponible.")
+    if chosen=="Mix Performance":
+        st.caption("Rangs sportifs, sélection familiale et profils radar lorsqu'ils existent. Pas de cheval caché imposé.")
+    with st.expander("📊 Performance — critères, couverture et probabilités"):
+        columns=[{"N°":x["num"],"Cheval":x["nom"],"Note":round(100*x["score"],1),
+                  "Couverture (%)":round(100*x["coverage"],1),"Historiques":x["history"],
+                  "Top 1 (%)":round(100*x["top1"],1),"Top 2 (%)":round(100*x["top2"],1),
+                  "Top 3 (%)":round(100*x["top3"],1),"Top 4 (%)":round(100*x["top4"],1),
+                  "Top 5 (%)":round(100*x["top5"],1),
+                  **{k:round(100*v,1) if v is not None else None for k,v in x["factors"].items()}}
+                 for x in r["rows"]]
+        st.dataframe(pd.DataFrame(columns),hide_index=True,use_container_width=True)
+        st.caption("Critère inconnu : contribution neutre. Les notes ne sont pas des probabilités calibrées. Charger les performances détaillées dans Radar Hidden Horse pour enrichir les conditions avant départ.")
+        st.write({k:f"{100*v:.0f} %" for k,v in r["weights"].items()})
+
 def afficher_analyse(course: dict, partants: list[dict], poids: dict, poids_marche: float):
     """Calcule les scores, simule la course et affiche tickets + chevaux prometteurs."""
     if sum(poids.values()) == 0:
@@ -1132,13 +1193,14 @@ def afficher_analyse(course: dict, partants: list[dict], poids: dict, poids_marc
     # ----- la course choisie est mémorisée (Arrivées s'ouvre sur elle)
     st.session_state["course_jeu"] = {"course": course, "partants": partants, "sim": sim}
     panneau_hidden(course,partants)
+    panneau_performance(course,partants)
     archiver_pronostics(course, partants, sim)
 
     # ----- 🎟️ tickets de l'IA
     paris_dispo = set(course.get("paris") or [])
     tickets = [t for t in TICKETS if (not paris_dispo or t[0] in paris_dispo) and len(sim) >= t[2]]
     if tickets:
-        st.markdown(f'<div class="ck-h2">🎟️ Ticket R{course.get("reunion")} C{course.get("course")} · '
+        st.markdown(f'<div class="ck-h2">🎟️ IA historique R{course.get("reunion")} C{course.get("course")} · '
                     f'{esc(course.get("nom") or "")}</div>', unsafe_allow_html=True)
         def cartes_html(liste):
             cartes = []
@@ -1600,7 +1662,12 @@ def selections_ia(course: dict, partants: list[dict]) -> list[tuple[str, list[in
                 (f"Tiercé {i}", t[:3], t[3] if len(t) > 3 else None),
                 (f"Couplé {i}", d[:2], d[2] if len(d) > 2 else None)]
     ordre = {"Groupe 1 (Quinté)": 0, "Groupe 2 (Quinté)": 1, "Tiercé 1": 2, "Tiercé 2": 3, "Couplé 1": 4, "Couplé 2": 5}
-    return sorted(res, key=lambda r: ordre[r[0]])
+    dispo=set(course.get("paris") or [])
+    def autorise(r):
+        code="QUINTE" if r[0].startswith("Groupe") else ("TIERCE" if r[0].startswith("Tiercé") else "COUPLE")
+        k={"QUINTE":5,"TIERCE":3,"COUPLE":2}[code]
+        return code in dispo and len(r[1])==k
+    return sorted((r for r in res if autorise(r)), key=lambda r: ordre[r[0]])
 
 
 EXEMPLE_SELECTIONS = "Groupe 1 : 9 3 4 12 5\nGroupe 2 : 4 9 12 3 13\nTiercé 1 : 9 3 4\nTiercé 2 : 4 9 12\nMon ticket : 4 9 6 14 12 3 5"
@@ -1698,6 +1765,11 @@ def detail_course(courses: list[dict]):
                 q = dict(composer(sel_f)[version]).get("Quinté+")
                 if q:
                     extra.append((f"🔁 👪 Frère {version} (Quinté+)", q))
+    if partants and arrivee:
+        try:
+            extra.extend((f"🔁 {nom}",nums) for nom,nums in analyser_performance(c,partants)["tickets"].items())
+        except (ValueError,TypeError,KeyError) as err:
+            st.caption(f"Performance indisponible pour cette course : {err}")
     selections = ([(f"📌 {nom}", nums) for nom, nums in archive["tickets"].items()] if archive else []) \
         + [(f"🔁 🤖 {nom}", nums) for nom, nums, _ in ia] + extra \
         + [(f"👤 {n}", nums) for n, nums in lire_pronos(texte)]
@@ -1707,6 +1779,15 @@ def detail_course(courses: list[dict]):
     resultats = []
     for nom, nums in selections:
         v = verifier_selection(nums, arrivee, par_num)
+        nom_brut=nom.removeprefix("📌 ").removeprefix("🔁 ")
+        taille=sum(not p.get("non_partant") for p in partants) or int(c.get("partants") or 0)
+        np_selection=any(par_num.get(n,{}).get("non_partant") for n in nums)
+        ev=None if np_selection or c.get("arrivee_ex_aequo") else perf.evaluate(nom_brut,nums,arrivee,taille)
+        if ev is not None:
+            v["dans_les_k"]=ev["hits"]
+            v["verdict"]="✅ Objectif sportif complet" if ev["complete"] else "❌ Objectif sportif non complet"
+        elif nom_brut.split(" · ",1)[0] in perf.FAMILIES:
+            v["verdict"]="Non évalué — arrivée incomplète, ex æquo ou non-partant"
         resultats.append({"Sélection": nom, "Chevaux": " ".join(map(str, nums)),
                           "Bons": f"{v['dans_les_k']} / {len(nums)}", "Dans les 5": v["dans_les_5"],
                           "Résultat": v["verdict"], "Places 3–5": evaluation(nums,arrivee)["places35"], "Gagnant": evaluation(nums,arrivee)["gagnant"], "Place de chaque cheval": v["places"],
@@ -1722,7 +1803,7 @@ def detail_course(courses: list[dict]):
         st.dataframe(pd.DataFrame(resultats).drop(columns=["_k", "_bons"]), hide_index=True, use_container_width=True)
 
     histo = st.session_state.setdefault("historique_test", [])
-    prospectifs=[r for r in resultats if r["Sélection"].startswith("📌 ")] if before_start(archive,depart_de(c,jour)) and not manuel.strip() and c.get("arrivee_officielle") and not c.get("arrivee_ex_aequo") else []
+    prospectifs=[r for r in resultats if r["Sélection"].startswith("📌 ") and not r["Résultat"].startswith("Non évalué")] if before_start(archive,depart_de(c,jour)) and not manuel.strip() and c.get("arrivee_officielle") and not c.get("arrivee_ex_aequo") else []
     if not prospectifs:st.caption("Cumul prospectif : archive avant départ et arrivée définitive sans ex æquo requises.")
     if st.button("💾 Enregistrer ce résultat", key="det_save",disabled=not bool(prospectifs)):
         cle_course = f"{jour:%d/%m/%Y} R{c['reunion']}C{c['course']}"
@@ -1818,6 +1899,13 @@ def afficher_cumul(histo: list[dict]):
         if not valid.empty:
             for col in ("Places 3–5","Gagnant"):
                 if col not in valid:valid[col]=float("nan")
+            comparaison=perf.comparable_summary(valid.to_dict("records"))
+            if comparaison:
+                st.markdown("**Performance · Hidden Horse · Family · Mix — mêmes courses par jeu**")
+                st.dataframe(pd.DataFrame(comparaison),hide_index=True,use_container_width=True)
+                st.caption("Intersection des courses archivées pour les méthodes présentes ; une fréquence de succès sportive, pas un taux de gain financier.")
+            else:
+                st.caption("Comparaison directe des nouveaux moteurs : il faut au moins deux méthodes enregistrées sur les mêmes courses et le même jeu.")
             cumul = valid.groupby("Sélection").agg(
             Courses=("Course", "nunique"), Moyenne_bons=("Bons", "mean"), Chevaux=("Nb chevaux", "mean"),
             Complet=("Complet", "mean"), Dans_les_5=("Dans les 5", "mean"), Places_3_5=("Places 3–5", "mean"), Gagnants=("Gagnant","sum")).reset_index()
@@ -2251,7 +2339,11 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
                      help="Enregistre les tickets et sélections de l'IA à cette heure-ci, pour les comparer "
                           "honnêtement à l'arrivée (sans recalcul après la course)."):
         return
-    tickets = {nom: ordre_par(sim, critere)[:nb] for _c, nom, nb, _co, _r, critere in TICKETS if len(sim) >= nb}
+    tickets = {nom: ordre_par(sim, critere)[:nb] for _c, nom, nb, _co, _r, critere in TICKETS if len(sim) >= nb and _c in set(course.get("paris") or [])}
+    try:
+        tickets.update(analyser_performance(course,partants)["tickets"])
+    except (ValueError,TypeError,KeyError) as err:
+        st.warning(f"Performance non archivé : {err}")
     for nom, nums, _rempl in selections_ia(course, partants):
         tickets[nom] = nums
     bases, complement, _v, _e = calcul_mix(partants, sim, course)
@@ -2422,7 +2514,7 @@ def page_tickets():
     paris_dispo = set(course.get("paris") or [])
     tickets = [t for t in TICKETS if (not paris_dispo or t[0] in paris_dispo) and len(sim) >= t[2]]
     if tickets:
-        st.markdown(f'<div class="ck-h2">🎟️ Ticket R{course.get("reunion")} C{course.get("course")} · '
+        st.markdown(f'<div class="ck-h2">🎟️ IA historique R{course.get("reunion")} C{course.get("course")} · '
                     f'{esc(course.get("nom") or "")}</div>', unsafe_allow_html=True)
         cartes = []
         for _cle, nom, nb, coul, regle, critere in tickets:
