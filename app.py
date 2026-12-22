@@ -964,22 +964,13 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
 
 
 def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
-    """🎟️ Mon ticket : un seul ticket, 6 styles au choix."""
+    """🎟️ Mon ticket : un seul ticket, 7 styles au choix."""
     cle = f"R{course.get('reunion')}C{course.get('course')}"
     st.markdown('<div class="ck-h2">🎟️ Mon ticket <span class="ck-par">choisis ton style</span></div>',
                 unsafe_allow_html=True)
     style = st.radio("Style", STYLES, horizontal=True, key=f"style_{cle}", label_visibility="collapsed")
-    if style in (STYLES[1],STYLES[2],STYLES[4],STYLES[6]):
-        famille={STYLES[1]:"Mix Performance",STYLES[2]:"Hidden Horse",STYLES[4]:"Family strict",STYLES[6]:"Performance"}[style]
-        if style==STYLES[4]:
-            version=st.radio("Version familiale",["strict","mixte"],horizontal=True,key=f"fam_{jour}_{cle}")
-            famille="Family "+version
-        panneau_performance(course,partants,famille)
-        if style==STYLES[4]:
-            sel=selection_musique(partants)
-            groupe=filtre_parite(sel)
-            if len(groupe)>=6:
-                st.caption(f"🔄 Remplaçant : {groupe[5]} — 6e du groupe familial.")
+    if style==STYLES[6]:              # seul le 7e bouton utilise le moteur Performance
+        panneau_performance(course,partants,"Performance")
         return
     graine = st.session_state.setdefault(f"graine_{cle}", 1)
     try:

@@ -75,3 +75,5 @@ synthétique de 17 partants. Vérifiés également : absence de cote partielle/
 majoritaire, exclusion des favoris et bases, succès/échec/lenteur de collecte,
 une seule requête d'historique, expiration à dix minutes, changement de peloton
 et capture figée après départ.
+
+- Correction après audit : les boutons Équilibré, Surprises et Pair / Impair gardent leurs tickets d'origine (prix, cercles jaunes, remplaçant) ; seul le bouton Performance utilise le nouveau moteur. — Coach Kamusona
