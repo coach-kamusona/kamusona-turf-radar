@@ -116,6 +116,21 @@ def _autostart(c: dict):
     return None
 
 
+def statut_avant_depart(statut, categorie=None):
+    """Le statut de préparation PMU peut évoluer avant le départ.
+    La catégorie A_PARTIR est plus fiable que le seul mot PROGRAMMEE.
+    Un statut explicite de départ confirmé/arrivée ne doit jamais rouvrir l'analyse.
+    """
+    s = str(statut or "").strip().upper()
+    c = str(categorie or "").strip().upper()
+    if s.startswith(("ARRIVEE", "FIN", "ANNU", "DEPART_CONFIRME", "EN_COURS", "PARTIE", "ABAND")):
+        return False
+    if c:
+        return c == "A_PARTIR"
+    # Anciennes réponses sans catégorie : accepter seulement les états de préparation connus.
+    return s in ("", "PROGRAMMEE", "ROUGE_AUX_PARTANTS", "VERT_AUX_PARTANTS")
+
+
 def lister_courses(reunions: list[dict]) -> list[dict]:
     """Aplatit le programme en une liste simple de courses (France + étranger)."""
     courses = []
@@ -153,6 +168,7 @@ def lister_courses(reunions: list[dict]) -> list[dict]:
                 "arrivee_officielle": str(c.get("statut","")).startswith("ARRIVEE_DEFINITIVE"),
                 "arrivee_ex_aequo": any(isinstance(g,list) and len(g)>1 for g in c.get("ordreArrivee") or []),
                 "statut_pmu": str(c.get("statut","")),
+                "categorie_statut_pmu": str(c.get("categorieStatut") or ""),
                 "autostart": _autostart(c),
             })
     courses.sort(key=lambda x: (x["heure"], x["reunion"] or 0, x["course"] or 0))

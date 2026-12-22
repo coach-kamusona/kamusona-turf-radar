@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from urllib.request import Request,urlopen
 import json
 from radar_schema import validate,num
-from pmu_client import est_non_partant
+from pmu_client import est_non_partant, statut_avant_depart
 
 BASE="https://online.turfinfo.api.pmu.fr/rest/client/1/programme"
 PARIS=ZoneInfo("Europe/Paris")
@@ -41,7 +41,7 @@ def normalize_program(raw,day):
             out.append({"race_id":f"{day.isoformat()}-R{rn}C{cn}","day":day.isoformat(),"r":int(rn),"c":int(cn),"track":hip.get("libelleLong") or hip.get("libelleCourt") or "—","track_code":hip.get("code"),"track_short":hip.get("libelleCourt"),
                         "country":country,"country_name":pays.get("libelle") or country or "Inconnu","name":c.get("libelle") or c.get("libelleCourt") or "Course",
                         "discipline":disc,"distance":c.get("distance"),"price":c.get("montantPrix"),"declared":c.get("nombreDeclaresPartants"),"hour":heure,"start_at":start_at,
-                        "status":status,"quinte":any("QUINTE" in t.upper() for t in types),"arrival_groups":groups,"game_types":types,
+                        "status":status,"status_category":str(c.get("categorieStatut") or ""),"quinte":any("QUINTE" in t.upper() for t in types),"arrival_groups":groups,"game_types":types,
                         "official":status.startswith("ARRIVEE_DEFINITIVE"),"finished":bool(groups) or status.startswith("FIN") or status.startswith("ARRIVEE"),"ground":(c.get("penetrometre") or {}).get("intitule"),"category":c.get("categorieParticularite")})
     return sorted(out,key=lambda x:(x["start_at"] or "9999",x["r"],x["c"]))
 def participants(course):
@@ -62,7 +62,7 @@ def participants(course):
 def normalize_participants(raw,course,now):
     if not course.get("start_at") or course.get("discipline") not in LABEL:
         raise ValueError("Heure ou discipline non prise en charge")
-    if course["finished"] or course["status"]!="PROGRAMMEE" or datetime.fromisoformat(course["start_at"])<=now:
+    if course["finished"] or not statut_avant_depart(course.get("status"),course.get("status_category")) or datetime.fromisoformat(course["start_at"])<=now:
         raise ValueError("Course non disponible pour une analyse avant départ")
     horses=[]
     for p in raw.get("participants") or []:

@@ -343,6 +343,16 @@ def depart_de(c: dict, jour: dt.date) -> dt.datetime | None:
     return dt.datetime.combine(jour, dt.time(h, m), tzinfo=PARIS_TZ)
 
 
+def analyse_avant_depart(course, jour, partants=None, maintenant=None):
+    """Distinguish a live forecast from a diagnostic after departure."""
+    depart=depart_de(course,jour)
+    maintenant=maintenant or dt.datetime.now(PARIS_TZ)
+    return bool(depart and maintenant < depart and not course.get("terminee")
+                and not course.get("arrivee")
+                and pmu.statut_avant_depart(course.get("statut_pmu"),course.get("categorie_statut_pmu"))
+                and not any(p.get("place") not in (None,0,"0","") for p in (partants or [])))
+
+
 def id_course(c: dict) -> str:
     return f"R{c['reunion']}C{c['course']}"
 
@@ -1386,16 +1396,19 @@ def page_de_course(course: dict):
     if not course["france"]:
         st.caption("🌍 Course étrangère : les chevaux ont souvent moins d'historique, le score est moins fiable.")
     depart=depart_de(course,jour)
-    if not depart or dt.datetime.now(PARIS_TZ)>=depart or course.get("terminee") or course.get("statut_pmu") not in (None,"","PROGRAMMEE"):
-        st.info("Analyse fermée : course commencée ou heure inconnue. Consulte les Arrivées.")
+    retrospective=not analyse_avant_depart(course,jour,partants)
+    if retrospective:
+        st.warning("🔁 ANALYSE RÉTROSPECTIVE — course partie, terminée ou statut incompatible. Les calculs ci-dessous utilisent les données disponibles maintenant (musique, cotes, etc.). Ils ne reconstituent pas un pronostic avant départ.")
         archive=st.session_state.get("archives",{}).get(cle_archive(course))
         if archive and before_start(archive,depart):
-            st.markdown("**Pronostics archivés avant le départ**")
-            for label,seq in archive["tickets"].items():
-                if "Caché" in label or "Radar" in label:
-                    st.write(f"{label} : {' · '.join(map(str,seq))}")
-    else:
-        afficher_analyse(course, partants, poids, poids_marche)
+            with st.expander("📌 Pronostics réellement gardés avant départ — voir tous les tickets", expanded=True):
+                st.caption(f"Capture : {archive.get('horodatage') or archive.get('heure_capture')}")
+                for label,seq in archive["tickets"].items():
+                    st.write(f"{label} : {' · '.join(map(str,seq)) or 'Aucun cheval'}")
+        else:
+            st.caption("Aucun pronostic avant départ conservé pour cette course. Comparaison rétrospective seulement.")
+    # Same interface before and after the race. Only archiving is disabled after departure.
+    afficher_analyse(course, partants, poids, poids_marche)
     st.button("← Retour aux courses", key="retour_liste_bas", on_click=ouvrir_vue, args=(None,))
 
 
@@ -2083,19 +2096,18 @@ def _hidden_result(partants,tech,texte,snapshot):
     return classer_hidden(partants,tech,texte,snapshot)
 
 def analyse_hidden(course,partants):
-    depart=depart_de(course,jour)
-    if not mode_demo and course.get("reunion")!="P":
-        if not depart or dt.datetime.now(PARIS_TZ)>=depart or course.get("terminee") or course.get("statut_pmu") not in (None,"","PROGRAMMEE"):
-            return {"rows":[],"candidates":[],"sources":0,"historical":False}
+    live=not mode_demo and course.get("reunion")!="P" and analyse_avant_depart(course,jour,partants)
     tech=analyser(course,partants,poids,0.)
     texte=st.session_state.get(f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}","")
-    snapshot=st.session_state.get("hidden_snapshots",{}).get(cle_hidden(course)) if not mode_demo else None
+    # Never pass an expired live snapshot into the strict pre-start model.
+    # Retrospective mode uses the independent technical calculation on currently available data.
+    snapshot=st.session_state.get("hidden_snapshots",{}).get(cle_hidden(course)) if live else None
     return _hidden_result(partants,tech,texte,snapshot)
 
 def panneau_hidden(course,partants):
     with st.expander("🔬 Radar Hidden Horse — historiques et critères"):
         depart=depart_de(course,jour)
-        if not mode_demo and course.get("reunion")!="P" and depart and dt.datetime.now(PARIS_TZ)<depart and not course.get("terminee"):
+        if not mode_demo and course.get("reunion")!="P" and analyse_avant_depart(course,jour,partants):
             if st.button("🔄 Charger les performances détaillées PMU",key="hh_"+cle_hidden(course)):
                 bank=st.session_state.setdefault("hidden_snapshots",{})
                 bank.pop(cle_hidden(course),None)
@@ -2104,6 +2116,8 @@ def panneau_hidden(course,partants):
                         bank[cle_hidden(course)]=charger_hidden(jour,int(course["reunion"]),int(course["course"]))
                 except Exception as e:
                     st.warning(f"Historiques indisponibles : {e}. Mode technique sans historiques.")
+        if not mode_demo and course.get("reunion")!="P" and not analyse_avant_depart(course,jour,partants):
+            st.caption("🔁 Radar technique rétrospectif : données actuelles. La capture détaillée avant départ n'est pas recréée.")
         try:
             r=analyse_hidden(course,partants)
         except Exception as e:
@@ -2230,7 +2244,7 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
                    + ("(avant le départ ✅)" if a["avant_depart"] else "(⚠️ après le départ)")
                    + ". Ils seront comparés à l'arrivée dans 🏁 Arrivées.")
         return
-    if mode_demo or not depart or maintenant >= depart or course.get("terminee") or course.get("statut_pmu") not in (None,"","PROGRAMMEE"):
+    if mode_demo or not analyse_avant_depart(course,jour,partants,maintenant):
         st.caption("Archivage réservé aux courses réelles avant départ.")
         return
     if not st.button("📌 Garder ces pronostics avant le départ", key=f"arch_{cle}",
