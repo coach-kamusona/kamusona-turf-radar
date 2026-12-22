@@ -46,9 +46,8 @@ def test_course_terminee(monkeypatch):
     assert any("ANALYSE RÉTROSPECTIVE" in w.value for w in at.warning)
     assert not any("Garder ces pronostics avant le départ" in b.label for b in at.button)
     for label in ("Ticket Kamusona mix", "Tickets chevaux cachés", "Méthode du grand frère"):
-        t = next(t for t in at.toggle if label in t.label)
-        t.set_value(True).run()
-        assert not at.exception
+        assert not any(label in t.label for t in at.toggle)      # doublons supprimés
+    assert any("Recalculé après le départ" in c.value for c in at.caption)
 
 def test_course_future(monkeypatch):
     at = ouvrir(monkeypatch, False)
@@ -69,7 +68,7 @@ def test_performance_on_normal_course_and_archive(monkeypatch):
     assert not at.exception
     psel=next(x for x in at.radio if x.label=="Style")
     psel.set_value("🏇 Performance").run()
-    cards=[m.value for m in at.markdown if "Simple gagnant" in m.value and "ck-ticket" in m.value]
+    cards=[m.value for m in at.markdown if '"n">Simple' in m.value and 'class="ck-ticket"' in m.value]
     assert cards and "Quinté+" not in cards[0]
     for family in psel.options:
         next(x for x in at.radio if x.label=="Style").set_value(family).run()
@@ -84,7 +83,7 @@ def test_performance_after_arrival(monkeypatch):
     at=ouvrir(monkeypatch,True)
     next(x for x in at.radio if x.label=="Style").set_value("🏇 Performance").run()
     assert not at.exception
-    assert any("Simple placé" in m.value and "ck-ticket" in m.value for m in at.markdown)
+    assert any('"n">Simple' in m.value and 'class="ck-ticket"' in m.value for m in at.markdown)
     assert not any("Garder ces pronostics avant le départ" in b.label for b in at.button)
 
 def test_arrival_archived_performance_comparison(monkeypatch):
@@ -229,3 +228,80 @@ def test_collect_loaded_reuses_existing_program_and_partants(monkeypatch):
     r=REAL_COLLECT_LOADED(day,c,partants_demo())
     assert len(calls)==1 and calls[0].endswith("/performances-detaillees/pretty")
     assert len(r["runners"])==10 and r["race_id"].endswith("R1C4")
+
+
+# ---------------------------------------------------------------- 7 boutons identiques, tickets figés
+GABY = "Gaby: 1 2 3 5\nZEturf : 1 6 2\nEquidia : 6 1 2\nJournal : 2 1 6"
+
+def _style(at, nom):
+    next(x for x in at.radio if x.label == "Style").set_value(nom).run()
+    assert not at.exception
+
+def _cartes(at):
+    import re
+    blocs = [m.value for m in at.markdown if 'class="ck-ticket"' in m.value and "par ordre de musique" not in m.value and "Groupe" not in m.value and "🏁 Arrivée" not in m.value]
+    return [re.findall(r'class="n">([^<]+)<.*?class="e">.*?</div>((?:<span class="ck-num"[^>]*>\d+</span>)+)', b) for b in blocs]
+
+def _nums(cartes):
+    import re
+    return {n: [int(x) for x in re.findall(r">(\d+)<", h)] for bloc in cartes for n, h in bloc}
+
+def _partir(monkeypatch, at):
+    import streamlit as st
+    c = dict(COURSE_DEMO, heure="00:00", terminee=True, statut_pmu="ARRIVEE_DEFINITIVE_COMPLETE",
+             categorie_statut_pmu="TERMINEE", arrivee=[2, 3, 4, 5, 6], arrivee_officielle=True)
+    ps = partants_demo()
+    for p in ps:
+        p["cote"], p["musique"] = 60.0 - 5 * p["num"], "1a1a1a" if p["num"] > 7 else "0a0a0a"   # données changées après
+    monkeypatch.setattr(pmu, "lister_courses", lambda *a: [c])
+    monkeypatch.setattr(pmu, "get_partants", lambda *a: ps)
+    st.cache_data.clear()
+    # la capture a été faite avant le départ (ici : hier soir, pour un départ à 00:00)
+    a = next(iter(at.session_state["archives"].values()))
+    jour = dt.datetime.now(ZoneInfo("Europe/Paris")).date()
+    a["horodatage"] = (dt.datetime.combine(jour, dt.time(0, 0), tzinfo=ZoneInfo("Europe/Paris")) - dt.timedelta(minutes=9)).isoformat()
+    at.run()
+    assert not at.exception
+
+def test_sept_boutons_meme_presentation(monkeypatch):
+    at = ouvrir(monkeypatch, False)
+    next(t for t in at.text_area if t.label.startswith("Pronostics")).set_value(GABY).run()
+    styles = next(x for x in at.radio if x.label == "Style").options
+    assert len(styles) == 7
+    for s in styles:
+        _style(at, s)
+        cartes = _cartes(at)
+        assert len(cartes) == 2 and len(cartes[0]) == 3 and cartes[1], s
+        assert [n for n, _ in cartes[0]] == ["Quinté+", "Quarté+", "Tiercé"], s
+        assert not any("Explication indisponible" in c.value for c in at.caption), s
+
+def test_tickets_figes_apres_depart(monkeypatch):
+    at = ouvrir(monkeypatch, False)
+    next(t for t in at.text_area if t.label.startswith("Pronostics")).set_value(GABY).run()
+    _style(at, "🎲 Hasard pondéré")
+    for _ in range(3):
+        next(b for b in at.button if b.label == "🎲 Nouveau tirage").click().run()
+    avant = {}
+    styles = next(x for x in at.radio if x.label == "Style").options
+    for s in styles:
+        _style(at, s); avant[s] = _nums(_cartes(at))
+    _style(at, "👪 Pair / Impair")
+    next(x for x in at.radio if x.label.startswith("Version")).set_value("🅱️ Mixte").run()
+    mixte = _nums(_cartes(at))
+    radar = next(m.value for m in at.markdown if "Radar Hidden Horse :" in m.value).split(":**")[1]
+    _partir(monkeypatch, at)
+    assert _nums(_cartes(at)) == mixte
+    next(x for x in at.radio if x.label.startswith("Version")).set_value("🅰️ Strict").run()
+    for s in styles:
+        _style(at, s)
+        assert _nums(_cartes(at)) == avant[s], s
+        assert any("Ticket figé" in c.value for c in at.caption)
+        assert not any(b.label == "🎲 Nouveau tirage" for b in at.button)
+    assert next(m.value for m in at.markdown if "Radar figé" in m.value).split(":**")[1] == radar
+
+def test_course_avec_trio_seulement(monkeypatch):
+    monkeypatch.setitem(COURSE_DEMO, "paris", ["TRIO", "COUPLE", "SIMPLE"])
+    at = ouvrir(monkeypatch, False)
+    for s in ("👍 Logique", "😲 Surprises", "👪 Pair / Impair"):
+        _style(at, s)
+        assert [n for n, _ in _cartes(at)[0]][:2] == ["Trio", "Couplé"], s

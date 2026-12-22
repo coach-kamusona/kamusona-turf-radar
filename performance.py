@@ -35,7 +35,8 @@ GAMES = (
     ("QUINTE","Quinté+",5,5,False),
 )
 SPECS={g[1]:g for g in GAMES}
-FAMILIES=("Performance","Hidden Horse","Family strict","Family mixte","Mix Performance")
+FAMILIES=("Performance","Logique","Équilibré","Surprises","Hasard","Pair/Impair strict","Pair/Impair mixte","Gaby",
+          "Hidden Horse","Family strict","Family mixte","Mix Performance")
 
 def profile(discipline):
     s=norm(discipline)

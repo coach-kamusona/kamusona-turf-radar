@@ -77,3 +77,5 @@ une seule requête d'historique, expiration à dix minutes, changement de peloto
 et capture figée après départ.
 
 - Correction après audit : les boutons Équilibré, Surprises et Pair / Impair gardent leurs tickets d'origine (prix, cercles jaunes, remplaçant) ; seul le bouton Performance utilise le nouveau moteur. — Coach Kamusona
+- Pair / Impair : choix 🅰️ Strict / 🅱️ Mixte ; tickets cachés affichés aussi quand seul le Trio est proposé ; conseil petite course masqué à partir de 9 partants. — Coach Kamusona
+- 7 boutons identiques dans Mon ticket : 3 cartes, « Autres jeux », « Pourquoi ces chevaux ». Doublons du bas supprimés. Course partie : tickets et radar figés d'après la capture 📌. Bilan comparant les 7 boutons. 71 tests. — Coach Kamusona
