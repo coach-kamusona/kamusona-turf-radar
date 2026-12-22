@@ -916,7 +916,8 @@ def chevaux_gaby(course: dict, partants: list[dict], sim: pd.DataFrame):
     ordre, _nb = consensus_course(course, partants, sim)
     return (ordre or ordre_par(sim, "p_top5")), gaby, True
 
-def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, style: str, graine: int = 0):
+def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, style: str, graine: int = 0,
+                      version: str = "strict"):
     """Les tickets Quinté+ / Quarté+ / Tiercé (ou Trio) pour un style donné."""
     paris_dispo = set(course.get("paris") or [])
     paris = [(c, nom, crit) for c, nom, crit in PARIS_STYLE if (not paris_dispo or c in paris_dispo)]
@@ -931,9 +932,9 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
         caches_t = tickets_caches(ordre, caches)
     elif style == STYLES[4]:
         sel = selection_musique(partants)
-        frere = dict(composer(sel)["strict"]) if len(sel) >= 4 else {}
+        frere = dict(composer(sel)[version]) if len(sel) >= 4 else {}
         q5 = frere.get("Quinté+") or []
-        frere_t = {"Quinté+": q5, "Quarté+": q5[:4], "Tiercé": frere.get("Tiercé") or [],
+        frere_t = {"Quinté+": q5, "Quarté+": (frere.get("Multi en 4") or []) if version == "mixte" else q5[:4], "Tiercé": frere.get("Tiercé") or [],
                    "Trio": frere.get("Tiercé") or []}
     elif style == STYLES[5]:
         ordre_g, gaby, _presse = chevaux_gaby(course, partants, sim)
@@ -972,9 +973,13 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
     if style==STYLES[6]:              # seul le 7e bouton utilise le moteur Performance
         panneau_performance(course,partants,"Performance")
         return
+    version = "strict"
+    if style == STYLES[4]:            # les deux versions du grand frère
+        choix = st.radio("Version du grand frère", ["🅰️ Strict", "🅱️ Mixte"], horizontal=True, key=f"fam_{cle}")
+        version = "mixte" if "Mixte" in choix else "strict"
     graine = st.session_state.setdefault(f"graine_{cle}", 1)
     try:
-        tickets = tickets_par_style(course, partants, sim, style, graine)
+        tickets = tickets_par_style(course, partants, sim, style, graine, version)
         logique = tickets_par_style(course, partants, sim, STYLES[0])
     except Exception:  # noqa: BLE001
         tickets, logique = {}, {}
@@ -998,14 +1003,15 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         STYLES[3]: "Un tirage au sort pondéré : les probables sortent plus souvent, mais un outsider peut "
                    "apparaître. Pas meilleur en moyenne : sert à varier tes pièges.",
         STYLES[4]: "La méthode du grand frère : les 8 meilleures musiques, puis le groupe pair ou impair "
-                   "le plus nombreux (version stricte).",
+                   "le plus nombreux" + (", plus le meilleur cheval de l'autre groupe (version mixte)."
+                                         if version == "mixte" else " (version stricte)."),
         STYLES[5]: "La méthode Gaby : les chevaux sûrs en tête, puis les 3 chevaux que la liste Equidia (ou la presse) ne cite "
                    "pas et qui ont les plus petites cotes (l'argent arrive dessus).",
     }
     st.markdown(f'<div class="ck-mix"><div class="mx-s">{explications[style]}</div>{"".join(lignes)}'
                 '<div class="mx-leg">Entourés en jaune : les chevaux qui ne sont pas dans le ticket 👍 Logique.</div>'
                 '</div>', unsafe_allow_html=True)
-    if style == STYLES[4]:                       # 🔄 le 6e cheval du groupe pair/impair
+    if style == STYLES[4] and version == "strict":   # 🔄 le 6e cheval du groupe pair/impair
         try:
             sel = selection_musique(partants)
             groupe = filtre_parite(sel)
@@ -1215,8 +1221,9 @@ def afficher_analyse(course: dict, partants: list[dict], poids: dict, poids_marc
     panneau_hidden(course,partants)
     with mon_ticket:
         ticket_styles(course,partants,sim)
-        with st.expander("Conseil petite course — clique pour voir"):
-            conseil_petite_course(course,sim)
+        if est_petite(nb_partants):
+            with st.expander("💡 Conseil petite course — clique pour voir"):
+                conseil_petite_course(course,sim)
     bloc_consensus(course,partants)
     archiver_pronostics(course, partants, sim)
     afficher_archives()
@@ -2329,19 +2336,22 @@ def afficher_tickets_caches(course: dict, partants: list[dict], sim: pd.DataFram
         ordre, caches, source, signes = chevaux_caches(course, partants, sim)
     except Exception:  # noqa: BLE001 — ne jamais bloquer la page
         return
-    cles = {"Quinté+": "QUINTE", "Quarté+": "QUARTE", "Tiercé": "TIERCE"}
-    paris_dispo = set(course.get("paris") or [])
-    tickets = {p: n for p, n in tickets_caches(ordre, caches).items() if not paris_dispo or cles[p] in paris_dispo}
+    try:                               # mêmes tickets que le bouton 😲 Surprises (Trio compris)
+        tickets = tickets_par_style(course, partants, sim, STYLES[2])
+    except Exception:  # noqa: BLE001
+        tickets = {}
     st.markdown('<div class="ck-h2">🔎 Tickets chevaux cachés <span class="ck-par">par l\'IA Kamusona</span></div>',
                 unsafe_allow_html=True)
     if not tickets:
-        st.caption("Aucun cheval caché repéré pour cette course (pas d'outsider avec un signe fort).")
+        st.caption(f"Chevaux cachés repérés : {' · '.join(map(str, caches))}, mais pas de ticket possible avec les "
+                   "paris de cette course." if caches else
+                   "Aucun cheval caché repéré pour cette course (pas d'outsider avec un signe fort).")
         return
     liste = " · ".join(f"<b>{n}</b> {signes.get(n, '')}" for n in caches)
     origine = "Radar indépendant · places 3–5, sous-estimation et signes sportifs"
     st.markdown(f'<div class="ck-touch" style="font-size:.95rem">Chevaux cachés : {liste}'
                 f'<small>{origine}</small></div>', unsafe_allow_html=True)
-    couleurs = {"Quinté+": ROUGE, "Quarté+": "#2F6DB5", "Tiercé": "#3E8E4F"}
+    couleurs = {"Quinté+": ROUGE, "Quarté+": "#2F6DB5", "Tiercé": "#3E8E4F", "Trio": "#D98E1F"}
     cartes = []
     for pari, nums in tickets.items():
         pastilles = "".join(
