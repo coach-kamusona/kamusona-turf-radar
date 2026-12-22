@@ -5,13 +5,16 @@ from zoneinfo import ZoneInfo
 from streamlit.testing.v1 import AppTest
 import pmu_client as pmu
 import radar_hidden
+import pmu_live
 import pytest
+
+REAL_COLLECT_LOADED=pmu_live.collect_loaded
 
 @pytest.fixture(autouse=True)
 def mock_history_default(monkeypatch):
     def unavailable(*a):
         raise OSError('PMU simulé indisponible')
-    monkeypatch.setattr(radar_hidden,'collect_live',unavailable)
+    monkeypatch.setattr(pmu_live,'collect_loaded',unavailable)
 from demo import COURSE_DEMO, partants_demo
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
@@ -50,7 +53,7 @@ def test_course_terminee(monkeypatch):
 def test_course_future(monkeypatch):
     at = ouvrir(monkeypatch, False)
     assert not any("ANALYSE RÉTROSPECTIVE" in w.value for w in at.warning)
-    assert any("Garder ces pronostics avant le départ" in b.label for b in at.button)
+    assert at.session_state["archives"]
 
 def test_performance_on_normal_course_and_archive(monkeypatch):
     import streamlit as st
@@ -64,14 +67,13 @@ def test_performance_on_normal_course_and_archive(monkeypatch):
     at=AppTest.from_file(APP,default_timeout=45).run()
     at.button(key="ouvrir_R1C4").click().run()
     assert not at.exception
-    psel=next(x for x in at.selectbox if x.label=="Moteur des tickets")
-    assert psel.value=="Performance"
+    psel=next(x for x in at.radio if x.label=="Style")
+    psel.set_value("🏇 Performance").run()
     cards=[m.value for m in at.markdown if "Simple gagnant" in m.value and "ck-ticket" in m.value]
     assert cards and "Quinté+" not in cards[0]
     for family in psel.options:
-        next(x for x in at.selectbox if x.label=="Moteur des tickets").select(family).run()
+        next(x for x in at.radio if x.label=="Style").set_value(family).run()
         assert not at.exception
-    next(b for b in at.button if "Garder ces pronostics avant le départ" in b.label).click().run()
     assert not at.exception
     bank=at.session_state["archives"]
     a=next(iter(bank.values()))
@@ -80,8 +82,8 @@ def test_performance_on_normal_course_and_archive(monkeypatch):
 
 def test_performance_after_arrival(monkeypatch):
     at=ouvrir(monkeypatch,True)
-    sel=next(x for x in at.selectbox if x.label=="Moteur des tickets")
-    assert sel.value=="Performance"
+    next(x for x in at.radio if x.label=="Style").set_value("🏇 Performance").run()
+    assert not at.exception
     assert any("Simple placé" in m.value and "ck-ticket" in m.value for m in at.markdown)
     assert not any("Garder ces pronostics avant le départ" in b.label for b in at.button)
 
@@ -116,48 +118,114 @@ def snapshot_fixture(day, r, c, count=9):
 
 def test_auto_history_success_no_repeat(monkeypatch):
     calls=[]
-    def collect(day,r,c):
+    def collect(day,course,partants):
+        r,c=course["reunion"],course["course"]
         calls.append((r,c))
         return snapshot_fixture(day,r,c)
-    monkeypatch.setattr(radar_hidden,"collect_live",collect)
+    monkeypatch.setattr(pmu_live,"collect_loaded",collect)
     at=ouvrir(monkeypatch,False)
     assert calls==[(1,4)]
-    assert any("9/9 chevaux" in x.value for x in at.success)
+    assert any("9/9 · chargés" in x.value for x in at.success)
+    next(x for x in at.radio if x.label=="Style").set_value("🏇 Performance").run()
     assert any("historiques détaillés : 9/9" in x.value for x in at.caption)
     at.run()
     assert not at.exception and calls==[(1,4)]
     # Manual retry refreshes the same course exactly once.
-    next(b for b in at.button if "Recharger les performances" in b.label).click().run()
+    next(b for b in at.button if b.key and b.key.startswith("hh_")).click().run()
     assert not at.exception and calls==[(1,4),(1,4)]
+    attempts=at.session_state["hidden_attempts"]
+    next(iter(attempts.values()))["at"]-=dt.timedelta(minutes=11)
+    at.run()
+    assert not at.exception and calls==[(1,4),(1,4),(1,4)]
 
 def test_auto_history_failure_then_manual_recovery(monkeypatch):
     calls=[]
-    def collect(day,r,c):
+    def collect(day,course,partants):
+        r,c=course["reunion"],course["course"]
         calls.append((r,c))
         if len(calls)==1: raise OSError("test réseau")
         return snapshot_fixture(day,r,c,count=3)
-    monkeypatch.setattr(radar_hidden,"collect_live",collect)
+    monkeypatch.setattr(pmu_live,"collect_loaded",collect)
     at=ouvrir(monkeypatch,False)
     assert len(calls)==1 and any("0/9" in w.value for w in at.warning)
+    next(x for x in at.radio if x.label=="Style").set_value("🏇 Performance").run()
     assert any("historiques détaillés : 0/9" in x.value for x in at.caption)
     at.run()
     assert len(calls)==1
-    next(b for b in at.button if "Recharger les performances" in b.label).click().run()
+    next(b for b in at.button if b.key and b.key.startswith("hh_")).click().run()
     assert not at.exception and len(calls)==2
-    assert any("3/9 chevaux" in w.value for w in at.warning)
+    assert any("3/9 · chargés" in w.value for w in at.warning)
     assert any("historiques détaillés : 3/9" in x.value for x in at.caption)
 
 def test_auto_history_no_request_after_start(monkeypatch):
     calls=[]
-    monkeypatch.setattr(radar_hidden,"collect_live",lambda *a: calls.append(a))
+    monkeypatch.setattr(pmu_live,"collect_loaded",lambda *a: calls.append(a))
     at=ouvrir(monkeypatch,True)
-    assert not calls and not any("Recharger les performances" in b.label for b in at.button)
+    assert not calls and not any(b.key and b.key.startswith("hh_") for b in at.button)
     assert any("ANALYSE RÉTROSPECTIVE" in w.value for w in at.warning)
 
 def test_auto_history_wrong_race_refused(monkeypatch):
-    def collect(day,r,c):
-        return snapshot_fixture(day,r,c+1)
-    monkeypatch.setattr(radar_hidden,"collect_live",collect)
+    def collect(day,course,partants):
+        return snapshot_fixture(day,course["reunion"],course["course"]+1)
+    monkeypatch.setattr(pmu_live,"collect_loaded",collect)
     at=ouvrir(monkeypatch,False)
     assert any("0/9" in w.value for w in at.warning)
     assert not at.session_state["hidden_snapshots"]
+
+def test_late_nonrunner_auto_refresh_and_archive_freeze(monkeypatch):
+    import streamlit as st
+    calls=[]
+    def collect(day,course,partants):
+        active=[p["num"] for p in partants if not p["non_partant"]]
+        calls.append(active)
+        s=snapshot_fixture(day,course["reunion"],course["course"])
+        s["runners"]=[h for h in s["runners"] if h["num"] in active]
+        return s
+    monkeypatch.setattr(pmu_live,"collect_loaded",collect)
+    at=ouvrir(monkeypatch,False)
+    key=next(iter(at.session_state["archives"]))
+    a=at.session_state["archives"][key]
+    assert len(calls)==1
+    ps=partants_demo()
+    ps[0]["non_partant"]=True
+    monkeypatch.setattr(pmu,"get_partants",lambda *a:ps)
+    st.cache_data.clear()
+    at.run()
+    assert not at.exception and len(calls)==2 and 1 not in calls[-1]
+    assert any("8/8 · chargés" in x.value for x in at.success)
+    assert all(1 not in nums for nums in at.session_state["archives"][key]["tickets"].values())
+    assert at.session_state["archives"][key] is not a
+    at.button(key="retour_liste").click().run()
+    at.button(key="btn_quinte").click().run()
+    assert not at.exception and len(calls)==2
+    latest=at.session_state["archives"][key].copy()
+    c=dict(COURSE_DEMO,heure="00:00",terminee=True,statut_pmu="ARRIVEE_DEFINITIVE_COMPLETE",
+           categorie_statut_pmu="TERMINEE",arrivee=[2,3,4,5,6],arrivee_officielle=True)
+    monkeypatch.setattr(pmu,"lister_courses",lambda *a:[c])
+    st.cache_data.clear()
+    at.run()
+    assert not at.exception and at.session_state["archives"][key]==latest
+
+def test_bounded_history_timeout():
+    import time
+    from threading import Event
+    gate=Event()
+    start=time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            pmu_live.bounded_history(gate.wait,timeout=.03)
+        assert time.monotonic()-start<.5
+    finally:
+        gate.set()
+
+def test_collect_loaded_reuses_existing_program_and_partants(monkeypatch):
+    calls=[]
+    def request(url):
+        calls.append(url)
+        return {"participants":[]}
+    monkeypatch.setattr(pmu_live,"request_json",request)
+    day=dt.datetime.now(ZoneInfo("Europe/Paris")).date()
+    c=dict(COURSE_DEMO,heure="23:59",statut_pmu="ROUGE_AUX_PARTANTS",categorie_statut_pmu="A_PARTIR")
+    r=REAL_COLLECT_LOADED(day,c,partants_demo())
+    assert len(calls)==1 and calls[0].endswith("/performances-detaillees/pretty")
+    assert len(r["runners"])==10 and r["race_id"].endswith("R1C4")

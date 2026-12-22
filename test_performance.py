@@ -75,7 +75,7 @@ def test_missing_market_and_career():
     x=normaliser_partant({"numPmu":1})
     assert all(x[k] is None for k in ("courses","victoires","places","gains_carriere"))
     d=pd.DataFrame({"score":[70,50],"cote":[2,None]})
-    assert np.allclose(probabilites(d,.5),probabilites(d,0))
+    assert np.allclose(probabilites(d,.5),probabilites(d,0)) == False
 
 def test_comparison_same_races_only():
     def row(method,course,ok,prospectif=True):
@@ -85,3 +85,17 @@ def test_comparison_same_races_only():
     result=p.comparable_summary(rows)
     assert len(result)==2 and all(r["Courses communes"]==1 for r in result)
     assert {r["Moteur"]:r["Objectifs complets (%)"] for r in result}=={"Performance":100,"Hidden Horse":0}
+
+def test_performance_seventeen_runners_ten_seeds():
+    c,ps=sample()
+    ps=[dict(ps[i%len(ps)],num=i+1,nom=f"Test {i+1}",non_partant=False) for i in range(17)]
+    tickets=[p.analyse(c,ps,simulations=10000,seed=i)["tickets"]["Performance · Quinté+"] for i in range(10)]
+    assert all(t==tickets[0] for t in tickets)
+
+def test_partial_odds_keep_market_and_majority_missing_ignores():
+    df=pd.DataFrame({"score":[50,50,50,50,50],"cote":[2.,4.,8.,16.,None]})
+    probs=probabilites(df,1)
+    assert probs[0]>probs[1]>probs[2]>probs[3]
+    assert probs[3]==probs[4]
+    df.loc[[1,2],"cote"]=None
+    assert np.allclose(probabilites(df,1),probabilites(df,0))

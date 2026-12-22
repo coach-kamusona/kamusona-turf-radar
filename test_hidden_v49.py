@@ -53,3 +53,14 @@ def test_live_snapshot_matching():
     race["runners"][0]["nom"]="wrong"
     with pytest.raises(ValueError):classer(ps,t,snapshot=race)
 
+
+def test_hidden_excludes_favorites_unknown_and_explicit_bases():
+    ps,t=fixtures()
+    for p in ps:
+        p["cote"]=20.0
+    ps[8]["cote"]=5.9
+    ps[9]["cote"]=None
+    r=classer(ps,t,"A: 1 2 3\nB: 1 2 3\nC: 1 2 3",bases=(8,11))
+    assert r["candidates"]
+    assert not set(r["candidates"]) & {1,2,8,9,10,11,12}
+    assert all(x["cote"]>=6 for x in r["rows"] if x["qualifie"])
