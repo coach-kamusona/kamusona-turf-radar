@@ -828,22 +828,49 @@ def tirage_pondere(sim: pd.DataFrame, nb: int, graine: int) -> list[int]:
 
 
 
-def chevaux_gaby(course: dict, partants: list[dict], sim: pd.DataFrame):
-    """👴 Les chevaux de la méthode Gaby + l'ordre de tête. Sans presse ni Equidia collés : (ordre IA, [])."""
+def liste_connue(course: dict, partants: list[dict]) -> list[int]:
+    """👴 Liste automatique : les chevaux que tout le monde connaît, devinés avec les partants.
+    La presse cite les favoris du matin ET les meilleurs sur le papier : on additionne les deux rangs.
+    8 chevaux au plus, et il en reste toujours au moins 3 en dehors."""
+    actifs = [p for p in partants if p.get("num") is not None and not p.get("non_partant")]
+    papier = analyser(course, actifs, poids, 0.0)      # sans les cotes
+    if papier.empty:
+        return []
+    papier = [int(n) for n in papier["num"]]
+    def cote_matin(p):
+        for k in ("cote_ref", "cote"):
+            v = pd.to_numeric(p.get(k), errors="coerce")
+            if pd.notna(v) and v > 1:
+                return float(v)
+        return 9999.0
+    matin = [int(float(p["num"])) for p in sorted(actifs, key=lambda p: (cote_matin(p), int(float(p["num"]))))]
+    rang = {n: papier.index(n) + matin.index(n) for n in papier if n in matin}
+    return sorted(rang, key=lambda n: (rang[n], matin.index(n)))[:max(0, min(8, len(actifs) - 3))]
+
+
+def gaby_course(course: dict, partants: list[dict], sim: pd.DataFrame):
+    """👴 (ordre de tête, chevaux de Gaby, automatique ?, tableau, origine).
+    Une liste collée (Gaby, Equidia ou presse) passe toujours avant la liste automatique."""
     actifs = set(pd.to_numeric(sim["num"], errors="coerce").dropna().astype(int))
     texte = st.session_state.get(f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}") or ""
-    pronos = lire_pronos(texte)
-    ref = lire_ref_gaby(texte)
+    pronos, ref = lire_pronos(texte), lire_ref_gaby(texte)
     np_nums = {int(float(p["num"])) for p in partants if p.get("non_partant") and p.get("num") is not None}
     cites = {n for _, ns in pronos for n in ns} | set(ref[1] if ref else [])
-    if not (pronos or ref) or not cites <= actifs | np_nums:       # rien de collé, ou une autre course
-        return ordre_par(sim, "p_top5"), [], False
-    pronos = [(src, [n for n in ns if n in actifs]) for src, ns in pronos]
-    cons = calculer_consensus(pronos) if pronos else None
-    gdf, _origine = methode_gaby(ref, cons, partants)
-    gaby = [int(n) for n in gdf["num"]]
-    ordre, _nb = consensus_course(course, partants, sim)
-    return (ordre or ordre_par(sim, "p_top5")), gaby, True
+    if cites and cites <= actifs | np_nums:
+        pronos = [(src, [n for n in ns if n in actifs]) for src, ns in pronos]
+        gdf, origine = methode_gaby(ref, calculer_consensus(pronos) if pronos else None, partants)
+        ordre, _nb = consensus_course(course, partants, sim)
+        return (ordre or ordre_par(sim, "p_top5")), [int(n) for n in gdf["num"]], False, gdf, origine
+    connus = liste_connue(course, partants)
+    gdf, _o = methode_gaby(("auto", connus), None, partants) if connus else methode_gaby(None, None, [])
+    return ordre_par(sim, "p_top5"), [int(n) for n in gdf["num"]], True, gdf, connus
+
+
+def chevaux_gaby(course: dict, partants: list[dict], sim: pd.DataFrame):
+    """👴 L'ordre de tête + les chevaux de la méthode Gaby (liste collée, sinon automatique)."""
+    ordre, gaby, auto, _gdf, _origine = gaby_course(course, partants, sim)
+    return ordre, gaby, auto
+
 
 def nom_archive(style: str, version: str = "strict") -> str:
     """Nom du bouton dans les 📌 et le bilan."""
@@ -909,6 +936,8 @@ def archive_figee(course: dict, partants: list[dict]) -> dict | None:
 
 
 def tickets_figes(archive: dict, nom: str) -> dict[str, list[int]]:
+    if nom == "Gaby" and any(k.startswith("Gaby auto · ") for k in archive["tickets"]):
+        nom = "Gaby auto"
     debut = f"{nom} · "
     return {k[len(debut):]: v for k, v in archive["tickets"].items() if k.startswith(debut)}
 
@@ -964,8 +993,7 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
     if not tickets:
         st.caption("Ce bouton n'avait pas de ticket gardé avant le départ." if archive else
                    {STYLES[2]: "Aucun cheval caché repéré pour cette course (pas d'outsider avec un signe fort).",
-                    STYLES[5]: "👴 Colle la liste d'Equidia (ligne « Gaby: 3 2 14 … ») ou la presse dans 🗳️ Consensus : "
-                               "la méthode a besoin de savoir qui est oublié."}.get(
+                    STYLES[5]: "👴 Pas de ticket : aucun oublié avec une cote de 30 ou moins, ou cotes pas encore publiées."}.get(
                        style, "Pas de ticket possible avec ce style pour cette course."))
         return
     phrases = {
@@ -975,7 +1003,9 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         STYLES[3]: "Un tirage au sort : plus un cheval a de chances, plus il sort.",
         STYLES[4]: "Les 8 meilleures musiques, puis le groupe pair ou impair"
                    + (" + le meilleur de l'autre groupe." if version == "mixte" else "."),
-        STYLES[5]: "Les chevaux sûrs + les oubliés aux plus petites cotes.",
+        STYLES[5]: "Les chevaux sûrs + les oubliés aux plus petites cotes."
+                   + (" Automatique, rien à coller." if style == STYLES[5] and not archive
+                      and chevaux_gaby(course, partants, sim)[2] else ""),
         STYLES[6]: "Le sport seul : forme, distance, terrain, historique. Sans les cotes.",
     }
     st.caption(phrases[style] + ("" if style == STYLES[0] else " Entourés en jaune : absents du ticket 👍 Logique."))
@@ -1054,12 +1084,15 @@ def pourquoi_style(course: dict, partants: list[dict], sim: pd.DataFrame, style:
             "Profil": etiquette[profil_cote(infos.get(n, {}).get("cote"))], "Musique": infos.get(n, {}).get("musique"),
         } for n in sel8]), hide_index=True, use_container_width=True)
     elif style == STYLES[5]:
-        actifs = set(pd.to_numeric(sim["num"], errors="coerce").dropna().astype(int))
-        pronos = [(src, [n for n in ns if n in actifs]) for src, ns in lire_pronos(texte)]
-        gdf, origine = methode_gaby(lire_ref_gaby(texte), calculer_consensus(pronos) if pronos else None, partants)
-        st.markdown("\n".join(f"- 👴 **N°{int(x['num'])} {esc(x['nom'])}** · cote {x['cote']:g}" for _, x in gdf.iterrows()))
-        st.caption(f"Les 3 plus petites cotes (30 au plus) des chevaux {origine}. La ligne « Gaby: » sert seulement de "
-                   "référence, elle ne compte pas dans le consensus.")
+        _ordre, _gaby, auto, gdf, origine = gaby_course(course, partants, sim)
+        if auto:
+            st.markdown("**1. Les chevaux connus** (favoris du matin + meilleurs sur le papier) : "
+                        + " · ".join(map(str, sorted(origine))))
+        st.markdown(("**2. Les oubliés avec les plus petites cotes :**\n\n" if auto else "")
+                    + "\n".join(f"- 👴 **N°{int(x['num'])} {esc(x['nom'])}** · cote {x['cote']:g}" for _, x in gdf.iterrows()))
+        st.caption("Liste devinée par l'appli. Pour la vraie méthode de Gaby, colle la liste d'Equidia dans 🗳️ Consensus "
+                   "(« Gaby: 3 2 14 … ») : elle passe devant." if auto else
+                   f"Les 3 plus petites cotes (30 au plus) des chevaux {origine}. La ligne « Gaby: » ne compte pas dans le consensus.")
     else:
         details_performance(analyser_performance(course, partants))
 
@@ -1968,20 +2001,20 @@ EXEMPLE_PRONOS = "EXEMPLE (à effacer, colle tes pronos) :\nZEturf IA : 5 3 7 1 
 
 
 def bloc_consensus(course, partants):
-    """🗳️ Consensus des experts (comptage des journaux), avec le mode d'emploi pour tout le monde."""
-    st.markdown('<div class="ck-h2">🗳️ Consensus des experts <span class="ck-par">croisé avec l\'IA Kamusona</span></div>',
+    """🗳️ Consensus de la presse (comptage des journaux), avec le mode d'emploi pour tout le monde."""
+    st.markdown('<div class="ck-h2">🗳️ Consensus de la presse <span class="ck-par">croisé avec l\'IA Kamusona</span></div>',
                 unsafe_allow_html=True)
     with st.expander("❓ Comment faire — clique pour lire le mode d'emploi (4 étapes)"):
       st.markdown(
         "**Comment faire, en 4 étapes :**\n"
         "1. Sur Google, tape **« pronostics presse quinté »** et la date du jour (ex. *pronostics presse quinté 17 décembre*).\n"
         "2. Ouvre un site qui regroupe les journaux : **Fréquence Turf**, **Turfoo** ou **Canalturf**.\n"
-        "3. Recopie les numéros de chaque expert, **une ligne par expert** : `Nom : numéros dans l'ordre` "
+        "3. Recopie les numéros de chaque journal, **une ligne par journal** : `Nom : numéros dans l'ordre` "
         "(ex. `Equidia : 7 5 6 3 15 1 11 8`).\n"
         "4. Colle tout dans la case ci-dessous et clique sur **🗳️ Calculer le consensus**.\n\n"
         "Les numéros cités le plus souvent passent devant, puis l'appli les croise avec l'avis de l'**IA Kamusona**.")
     cle_cons = f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}"
-    texte = st.text_area("Pronostics (une ligne par expert)", height=170, key=cle_cons,
+    texte = st.text_area("Pronostics (une ligne par journal)", height=170, key=cle_cons,
                          placeholder=EXEMPLE_PRONOS,
                          help="Format : Nom de la source : numéros dans l'ordre. "
                               "Le 1er cité vaut 8 points, le 2e 7 points… le 8e 1 point.")
@@ -2003,7 +2036,7 @@ def bloc_consensus(course, partants):
     np_nums = {int(float(p["num"])) for p in partants if p.get("non_partant") and p.get("num") is not None}
     retires = sorted({n for _, nums in pronos for n in nums} & np_nums)
     if np_nums:
-        cites = f" (cités par les experts : {', '.join(f'N°{n}' for n in retires)})" if retires else ""
+        cites = f" (cités par la presse : {', '.join(f'N°{n}' for n in retires)})" if retires else ""
         st.markdown(f'<div class="ck-np">🚫 <b>Non-partants retirés :</b> '
                     f'{" · ".join(f"N°{n}" for n in sorted(np_nums))}{cites}</div>', unsafe_allow_html=True)
         pronos = [(s, [n for n in nums if n not in np_nums]) for s, nums in pronos]
@@ -2070,16 +2103,16 @@ def bloc_consensus(course, partants):
       )
 
     # ----- pour maximiser : les chevaux à surveiller
-    oublies = final[final["etiquette"] == "🎯 Oublié par les experts"]
+    oublies = final[final["etiquette"] == "🎯 Oublié par la presse"]
     mefiance = final[final["etiquette"] == "⚠️ Le moteur s'en méfie"]
     if len(oublies) or len(mefiance):
       with st.expander(f"💡 Pour maximiser : {len(oublies) + len(mefiance)} cheval(aux) à surveiller — clique pour lire"):
         for _, r in oublies.iterrows():
             st.markdown(f"🎯 **N°{int(r['num'])} {esc(r['nom'] or '')}** : le moteur le classe "
-                        f"**{int(r['rang_moteur'])}e**, mais presque aucun expert ne le cite. "
+                        f"**{int(r['rang_moteur'])}e**, mais presque aucun journal ne le cite. "
                         "C'est le genre de cheval qui fait monter les rapports : à mettre en **complément**.")
         for _, r in mefiance.iterrows():
-            st.markdown(f"⚠️ **N°{int(r['num'])} {esc(r['nom'] or '')}** : beaucoup d'experts le citent, "
+            st.markdown(f"⚠️ **N°{int(r['num'])} {esc(r['nom'] or '')}** : beaucoup de journaux le citent, "
                         f"mais le moteur ne le classe que **{int(r['rang_moteur'])}e**. "
                         "Prudence si tu en fais une base.")
     # ----- v38 : 🔎 radar outsiders (ne compte pas dans le consensus)
@@ -2239,7 +2272,7 @@ def afficher_radar(radar: pd.DataFrame):
             return
         for _, r in radar.iterrows():
             presse = (f"{int(r['rang_presse'])}e de la presse, cité {int(r['citations'])} fois"
-                      if pd.notna(r["rang_presse"]) else "cité par aucun expert")
+                      if pd.notna(r["rang_presse"]) else "cité par aucun journal")
             cote = f" · cote {r['cote']:.1f}".replace(".0", "") if pd.notna(r["cote"]) else ""
             st.markdown(f"🔎 **N°{int(r['num'])} {esc(r['nom'])}** ({presse}{cote}) : " + " · ".join(r["signes"]))
         nums = " ".join(str(int(n)) for n in radar["num"])
@@ -2282,7 +2315,10 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
         for version in (("strict", "mixte") if style == STYLES[4] else ("strict",)):
             try:
                 for pari, nums in tickets_par_style(course, partants, sim, style, graine, version).items():
-                    tickets[f"{nom_archive(style, version)} · {pari}"] = nums
+                    nom = nom_archive(style, version)
+                    if style == STYLES[5] and chevaux_gaby(course, partants, sim)[2]:
+                        nom = "Gaby auto"                # bilan séparé : liste devinée ou liste collée
+                    tickets[f"{nom} · {pari}"] = nums
             except Exception as err:  # noqa: BLE001
                 st.warning(f"{NOMS_STYLE[style]} non gardé : {err}")
     for nom, nums, _rempl in selections_ia(course, partants):
@@ -2362,7 +2398,7 @@ def page_strategie():
         ("🧭 1. L'idée de départ",
          "**Kamusona Turf** rend hommage à **Kamusona**, le nom africain du père de Coach Kamusona. "
          "L'idée : réunir dans une seule appli ce qu'un bon turfiste fait à la main — lire la forme des chevaux, "
-         "écouter les experts, appliquer la **méthode de la famille** — et laisser l'ordinateur faire les calculs "
+         "écouter la presse, appliquer la **méthode de la famille** — et laisser l'ordinateur faire les calculs "
          "longs, sans émotion, pour **toutes les courses du jour**."),
         ("🐎 2. Comment l'IA note un cheval (sur 100)",
          f"Chaque cheval reçoit une **note technique** à partir de 4 critères :\n\n"
@@ -2395,8 +2431,8 @@ def page_strategie():
          "- **🅱️ Version mixte** : le groupe + la meilleure musique de l'autre — plus prudent.\n\n"
          "Le **📊 Bilan** teste cette méthode sur les courses passées contre un tirage **au hasard**, pour vérifier "
          "qu'elle apporte vraiment quelque chose."),
-        ("🗳️ 6. Le consensus des experts",
-         "Tu colles les pronostics des journaux (une ligne par expert). Pour chaque expert : "
+        ("🗳️ 6. Le consensus de la presse",
+         "Tu colles les pronostics des journaux (une ligne par journal). Pour chaque journal : "
          "1er cité = **8 points**, 2e = 7… 8e = 1 point. On additionne sur toutes les sources.\n\n"
          "Ce classement est ensuite **croisé avec l'IA Kamusona** selon le curseur « Poids de l'avis de l'IA ». "
          "Une même source collée deux fois n'est comptée qu'une fois, et les non-partants sont retirés.\n\n"

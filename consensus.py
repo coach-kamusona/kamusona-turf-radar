@@ -110,7 +110,7 @@ def croiser(cons: pd.DataFrame, sim: pd.DataFrame | None, nb_sources: int, poids
         if pd.notna(moteur) and moteur <= 3 and part >= 0.6:
             return "✅ Tout le monde d'accord"
         if pd.notna(moteur) and moteur <= 5 and part <= 0.25:
-            return "🎯 Oublié par les experts"
+            return "🎯 Oublié par la presse"
         if pd.notna(moteur) and moteur > 8 and part >= 0.5:
             return "⚠️ Le moteur s'en méfie"
         if part >= 0.7:

@@ -116,16 +116,16 @@ def rediger(course: dict, sim: pd.DataFrame, consensus: pd.DataFrame | None = No
     if sig:
         lignes.append("#### 📡 Signaux du jour\n" + "\n".join(sig))
 
-    # ----- consensus des experts (s'il a été collé dans l'onglet 🗳️)
+    # ----- consensus de la presse (s'il a été collé dans l'onglet 🗳️)
     if consensus is not None and not consensus.empty:
         top_cons = [int(n) for n in consensus["num"].head(5)]
         top_mot = list(par_top5["num"].head(5))
         accord = [n for n in top_mot if n in top_cons]
         oublies = [n for n in top_mot if n not in consensus["num"].astype(int).tolist()[:8]]
-        txt = f"Experts et moteur d'accord sur : **{', '.join(map(str, accord)) or 'aucun'}**."
+        txt = f"Presse et moteur d'accord sur : **{', '.join(map(str, accord)) or 'aucun'}**."
         if oublies:
-            txt += f" Le moteur aime aussi **{', '.join(map(str, oublies))}**, peu cité par les experts : possible cheval oublié."
-        lignes.append("#### 🗳️ Avis des experts\n" + txt)
+            txt += f" Le moteur aime aussi **{', '.join(map(str, oublies))}**, peu cité par la presse : possible cheval oublié."
+        lignes.append("#### 🗳️ Avis de la presse\n" + txt)
 
     # ----- tickets
     ordre3 = [base["num"]] + [n for n in par_top3["num"] if n != base["num"]]
