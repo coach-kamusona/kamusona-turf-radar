@@ -848,18 +848,46 @@ def liste_connue(course: dict, partants: list[dict]) -> list[int]:
     return sorted(rang, key=lambda n: (rang[n], matin.index(n)))[:max(0, min(8, len(actifs) - 3))]
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _pronos_pmu(jour_: dt.date, reunion: int, numero: int) -> dict:
+    """Pronostics publiés par le PMU, gardés 15 minutes. Un échec est gardé aussi : la page ne ralentit pas."""
+    try:
+        return bounded_history(pmu.get_pronostics, jour_, reunion, numero, timeout=6)
+    except Exception as err:  # noqa: BLE001
+        return {"equidia": None, "avis": [], "etat": f"pas de réponse ({type(err).__name__})"}
+
+
+def pronos_pmu(course: dict, partants: list[dict]) -> dict:
+    """Les listes du PMU qui correspondent bien aux partants de la course."""
+    vide = {"equidia": None, "avis": [], "etat": "non demandé"}
+    if mode_demo or course.get("reunion") == "P":
+        return vide
+    d = _pronos_pmu(jour, course.get("reunion"), course.get("course"))
+    nums = {int(float(p["num"])) for p in partants if p.get("num") is not None}
+    e = d["equidia"]
+    if e and not set(e[1]) <= nums:
+        d = {**d, "equidia": None, "etat": "liste Equidia différente des partants"}
+    return {**d, "avis": [(s, n) for s, n in d["avis"] if set(n) <= nums]}
+
+
 def gaby_course(course: dict, partants: list[dict], sim: pd.DataFrame):
-    """👴 (ordre de tête, chevaux de Gaby, automatique ?, tableau, origine).
-    Une liste collée (Gaby, Equidia ou presse) passe toujours avant la liste automatique."""
+    """👴 (ordre de tête, chevaux de Gaby, liste devinée ?, tableau, origine).
+    Priorité : ta ligne Gaby/Equidia collée, sinon Equidia chargé du PMU, sinon ta presse, sinon liste devinée."""
     actifs = set(pd.to_numeric(sim["num"], errors="coerce").dropna().astype(int))
-    texte = st.session_state.get(f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}") or ""
+    texte = st.session_state.get(cle_pronos(course)) or ""
     pronos, ref = lire_pronos(texte), lire_ref_gaby(texte)
     np_nums = {int(float(p["num"])) for p in partants if p.get("non_partant") and p.get("num") is not None}
     cites = {n for _, ns in pronos for n in ns} | set(ref[1] if ref else [])
-    if cites and cites <= actifs | np_nums:
-        pronos = [(src, [n for n in ns if n in actifs]) for src, ns in pronos]
+    valide = bool(cites) and cites <= actifs | np_nums
+    if valide and ref:
+        ref = ("ta liste", ref[1])
+    else:
+        equidia = pronos_pmu(course, partants)["equidia"]
+        ref = ("Equidia (liste du PMU)", equidia[1][:8]) if equidia else None
+    if valide or ref:
+        pronos = [(src, [n for n in ns if n in actifs]) for src, ns in pronos] if valide else []
         gdf, origine = methode_gaby(ref, calculer_consensus(pronos) if pronos else None, partants)
-        ordre, _nb = consensus_course(course, partants, sim)
+        ordre = consensus_course(course, partants, sim)[0] if valide else None
         return (ordre or ordre_par(sim, "p_top5")), [int(n) for n in gdf["num"]], False, gdf, origine
     connus = liste_connue(course, partants)
     gdf, _o = methode_gaby(("auto", connus), None, partants) if connus else methode_gaby(None, None, [])
@@ -968,17 +996,18 @@ def cartes_tickets(tickets: dict[str, list[int]], logique: dict[str, list[int]],
 
 
 def note_gaby(course: dict, partants: list[dict], sim: pd.DataFrame) -> str:
-    """Dit clairement quelle liste sert : celle qui est collée, ou la liste automatique."""
-    if not chevaux_gaby(course, partants, sim)[2]:
-        return " **✅ Ta liste collée est utilisée.**"
+    """Dit clairement quelle liste sert : la tienne, celle d'Equidia (PMU) ou la liste devinée."""
+    _o, _g, devinee, _t, origine = gaby_course(course, partants, sim)
     texte = st.session_state.get(cle_pronos(course)) or ""
     ref = lire_ref_gaby(texte)
     cites = {n for _, ns in lire_pronos(texte) for n in ns} | set(ref[1] if ref else [])
     absents = sorted(cites - {int(float(p["num"])) for p in partants if p.get("num") is not None})
-    if absents:
-        return (f" **⚠️ Ta liste n'est pas utilisée : N°{', N°'.join(map(str, absents))} ne court pas ici.** "
-                "Liste automatique à la place.")
-    return " Automatique, rien à coller."
+    alerte = (f" **⚠️ Ta liste n'est pas utilisée : N°{', N°'.join(map(str, absents))} ne court pas ici.**" if absents else "")
+    if devinee:
+        return alerte + (" Liste automatique à la place." if absents else " Automatique, rien à coller.")
+    if "Equidia (liste du PMU)" in str(origine):
+        return alerte + " **✅ Liste d'Equidia chargée toute seule.**"
+    return " **✅ Ta liste collée est utilisée.**"
 
 
 def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
@@ -1097,15 +1126,17 @@ def pourquoi_style(course: dict, partants: list[dict], sim: pd.DataFrame, style:
             "Profil": etiquette[profil_cote(infos.get(n, {}).get("cote"))], "Musique": infos.get(n, {}).get("musique"),
         } for n in sel8]), hide_index=True, use_container_width=True)
     elif style == STYLES[5]:
-        _ordre, _gaby, auto, gdf, origine = gaby_course(course, partants, sim)
-        if auto:
-            st.markdown("**1. Les chevaux connus** (favoris du matin + meilleurs sur le papier) : "
-                        + " · ".join(map(str, sorted(origine))))
-        st.markdown(("**2. Les oubliés avec les plus petites cotes :**\n\n" if auto else "")
+        _ordre, _gaby, devinee, gdf, origine = gaby_course(course, partants, sim)
+        recu = pronos_pmu(course, partants)
+        liste = sorted(origine) if devinee else (recu["equidia"] or ("", []))[1][:8] if "du PMU" in str(origine) else []
+        if liste:
+            st.markdown(("**1. Les chevaux connus** (devinés : favoris du matin + meilleurs sur le papier) : " if devinee
+                         else "**1. La liste d'Equidia** : ") + " · ".join(map(str, liste)))
+        st.markdown(("**2. Les oubliés avec les plus petites cotes :**\n\n" if liste else "")
                     + "\n".join(f"- 👴 **N°{int(x['num'])} {esc(x['nom'])}** · cote {x['cote']:g}" for _, x in gdf.iterrows()))
-        st.caption("Liste devinée par l'appli. Pour la vraie méthode de Gaby, colle la liste d'Equidia dans 🗳️ Consensus "
-                   "(« Gaby: 3 2 14 … ») : elle passe devant." if auto else
-                   f"Les 3 plus petites cotes (30 au plus) des chevaux {origine}. La ligne « Gaby: » ne compte pas dans le consensus.")
+        st.caption("Pour la vraie méthode de Gaby, colle la liste d'Equidia dans 🗳️ Consensus (« Gaby: 3 2 14 … »)." if devinee else
+                   f"Les 3 plus petites cotes (30 au plus) des chevaux {origine}.")
+        st.caption(f"Equidia au PMU : {recu['etat']}.")
     else:
         details_performance(analyser_performance(course, partants))
 
@@ -2042,6 +2073,14 @@ def effacer_pronos(cle: str):
     _pronos_gardes().pop(cle, None)
 
 
+def remplir_pronos(cle: str, presse: dict):
+    """📥 Met les listes du PMU dans la case (Equidia en tête, comme référence de Gaby)."""
+    lignes = ["Gaby: " + " ".join(map(str, presse["equidia"][1][:8]))] if presse["equidia"] else []
+    lignes += [" ".join(s.replace(":", " ").split()) + " : " + " ".join(map(str, n[:8])) for s, n in presse["avis"]]
+    st.session_state[cle] = "\n".join(lignes)
+    garder_pronos(cle)
+
+
 def restaurer_pronos(course: dict):
     """Remet la liste collée et le réglage quand Streamlit les a oubliés (page quittée, téléphone en veille…)."""
     cle = cle_pronos(course)
@@ -2070,6 +2109,10 @@ def bloc_consensus(course, partants):
                          placeholder=EXEMPLE_PRONOS,
                          help="Format : Nom de la source : numéros dans l'ordre. "
                               "Le 1er cité vaut 8 points, le 2e 7 points… le 8e 1 point.")
+    presse = pronos_pmu(course, partants)
+    if presse["avis"] and not texte.strip():
+        st.button(f"📥 Remplir avec la presse du PMU ({len(presse['avis'])})", key="cons_pmu",
+                  on_click=remplir_pronos, args=(cle_cons, presse))
     # des boutons, pas un curseur : le doigt ne peut plus le bouger en faisant défiler la page
     choix_poids = st.radio("Poids de l'avis de l'IA Kamusona", [100, 80, 60, 40, 20, 0], horizontal=True, key="cons_poids",
                            format_func=lambda v: {100: "100 · IA seule", 0: "0 · presse seule"}.get(v, str(v)),
@@ -2363,7 +2406,8 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
            tuple((p.get("num"),p.get("cote")) for p in partants),
            st.session_state.get(f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}", ""),
            st.session_state.get("cons_poids",100),
-           st.session_state.get(f"graine_R{course.get('reunion')}C{course.get('course')}",1))
+           st.session_state.get(f"graine_R{course.get('reunion')}C{course.get('course')}",1),
+           str(pronos_pmu(course, partants)["equidia"]))
     previous=st.session_state.setdefault("archive_identites",{}).get(cle)
     if cle in archives and not pending and (previous is None or previous==ident):
         st.caption(f"📌 Capture avant départ : {archives[cle]['heure_capture']} · export CSV disponible.")

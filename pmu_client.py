@@ -247,3 +247,79 @@ def normaliser_partant(p: dict) -> dict:
         "poids": _poids_kg(p),
         "handicap_distance": p.get("handicapDistance"),
     }
+
+
+# ---------------------------------------------------------------- pronostics publiés par le PMU (Equidia + presse)
+
+RACINES_PRONOS = ["https://online.turfinfo.api.pmu.fr/rest/client/62/programme",
+                  "https://online.turfinfo.api.pmu.fr/rest/client/61/programme"]
+_CLES_NUM = ("numPmu", "numPartant", "num_partant", "numeroPartant")
+
+
+def lire_avis(donnees) -> list[tuple[str, list[int]]]:
+    """Toutes les listes de chevaux d'une réponse « pronostics » : [(source, numéros dans l'ordre)].
+    Tolérant : cherche les listes d'objets qui portent un numéro de partant, où qu'elles soient."""
+    trouves = []
+
+    def explorer(x, source):
+        if isinstance(x, dict):
+            source = str(x.get("societe") or x.get("source") or source or "")
+            for cle, v in x.items():
+                if cle not in ("cribles", "syntheses", "commentaires"):     # fiches et classements : pas un avis
+                    explorer(v, source)
+        elif isinstance(x, list):
+            cles = [next((k for k in _CLES_NUM if k in e), None) for e in x if isinstance(e, dict)]
+            if len(x) >= 3 and len(cles) == len(x) and all(cles):
+                if all(isinstance(e.get("rang"), int) for e in x):
+                    x = sorted(x, key=lambda e: e["rang"])
+                nums = []
+                for e in x:
+                    try:
+                        n = int(next(e[k] for k in _CLES_NUM if k in e))
+                    except (TypeError, ValueError):
+                        continue
+                    if n > 0 and n not in nums:
+                        nums.append(n)
+                if len(nums) >= 3:
+                    trouves.append((source.strip(), nums))
+            else:
+                for e in x:
+                    explorer(e, source)
+
+    explorer(donnees, "")
+    return trouves
+
+
+def choisir_equidia(avis: list[tuple[str, list[int]]]) -> tuple[str, list[int]] | None:
+    """La liste d'Equidia : « Le pronostic Equidia » d'abord, « Experts Equidia » à défaut."""
+    equidia = [(s, n) for s, n in avis if "equidia" in s.lower()]
+    return next(((s, n) for s, n in equidia if "expert" not in s.lower()), equidia[0] if equidia else None)
+
+
+def get_pronostics(jour: dt.date, reunion: int, course: int) -> dict:
+    """{"equidia": (source, numéros) ou None, "avis": [(source, numéros)], "etat": phrase lisible}."""
+    avis, erreurs = [], []
+    for fin in ("pronostics-detailles", "pronostics?commentaire=true"):
+        for racine in RACINES_PRONOS:
+            try:
+                rep = requests.get(f"{racine}/{_date_pmu(jour)}/R{reunion}/C{course}/{fin}", headers=HEADERS, timeout=4)
+                if rep.status_code != 200 or not rep.content:
+                    erreurs.append(f"code {rep.status_code}")
+                    continue
+                nouveaux = lire_avis(rep.json())
+                if not nouveaux:
+                    erreurs.append("réponse sans liste")
+                    continue
+                vus = {s.lower() for s, _ in avis}
+                avis += [(s, n) for s, n in nouveaux if s and s.lower() not in vus]
+                break
+            except (requests.RequestException, ValueError) as err:
+                erreurs.append(type(err).__name__)
+        e = choisir_equidia(avis)
+        if e and "expert" not in e[0].lower():
+            break                                    # la bonne liste est là : inutile de demander encore
+    e = choisir_equidia(avis)
+    etat = (f"{e[0]} trouvé" if e else
+            f"{len(avis)} liste(s) reçue(s), sans Equidia ({', '.join(s for s, _ in avis[:4])})" if avis else
+            f"rien reçu ({', '.join(dict.fromkeys(erreurs)) or 'aucune réponse'})")
+    return {"equidia": e, "avis": avis, "etat": etat}
