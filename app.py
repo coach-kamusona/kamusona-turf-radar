@@ -1442,6 +1442,52 @@ def bloc_carte_cliquable(c: dict, jour: dt.date, id_suivante: str | None):
                   on_click=ouvrir_vue, args=(cid,), use_container_width=True)
 
 
+@st.cache_data(ttl=20, show_spinner=False)
+def _programme_frais(jour_: dt.date) -> list[dict]:
+    """Programme relu pendant une course, sans attendre les 10 minutes habituelles."""
+    try:
+        return [norm_course(c) for c in pmu.lister_courses(pmu.get_programme(jour_))]
+    except Exception:  # noqa: BLE001 — on réessaiera au prochain passage
+        return []
+
+
+def etat_course(c: dict) -> tuple:
+    return tuple(c.get("arrivee") or []), bool(c.get("arrivee_officielle"))
+
+
+def doit_recharger(etat_vu: tuple, avant_depart_vu: bool, frais: dict | None, depart: dt.datetime, maintenant: dt.datetime) -> bool:
+    """La page doit changer si le départ vient d'avoir lieu, ou si l'arrivée est tombée ou devenue officielle."""
+    if avant_depart_vu:
+        return maintenant >= depart
+    return bool(frais and frais.get("arrivee") and etat_course(frais) != etat_vu)
+
+
+def surveiller_course(course: dict, partants: list[dict]):
+    """⏳ Met la page à jour toute seule : au départ, puis à l'arrivée (contrôle toutes les 30 secondes)."""
+    depart, maintenant = depart_de(course, jour), dt.datetime.now(PARIS_TZ)
+    if mode_demo or course.get("reunion") == "P" or depart is None or course.get("arrivee_officielle"):
+        return
+    if maintenant > depart + dt.timedelta(minutes=90):
+        return
+    avant = analyse_avant_depart(course, jour, partants, maintenant)
+    st.session_state["guet_page"] = True                 # la page vient d'être dessinée : rien à contrôler encore
+
+    def guetter():
+        if not st.session_state.pop("guet_page", False):
+            t = dt.datetime.now(PARIS_TZ)
+            frais = None if avant else next((c for c in _programme_frais(jour) if id_course(c) == id_course(course)), None)
+            if doit_recharger(etat_course(course), avant, frais, depart, t):
+                charger_courses_v3.clear()
+                charger_partants.clear()
+                st.rerun(scope="app")
+        if not avant:
+            st.caption(f"⏳ {'Arrivée provisoire' if course.get('arrivee') else 'Arrivée attendue'} : la page se met à jour "
+                       f"toute seule (dernier contrôle {dt.datetime.now(PARIS_TZ):%H:%M:%S}).")
+
+    attente = max(5, int((depart - maintenant).total_seconds()) + 2) if avant else 30
+    st.fragment(guetter, run_every=attente)()
+
+
 def page_de_course(course: dict):
     """La page d'une course : ruban, tickets, méthode du frère, consensus, outils."""
     st.button("← Retour aux courses", key="retour_liste", on_click=ouvrir_vue, args=(None,))
@@ -1458,6 +1504,7 @@ def page_de_course(course: dict):
     st.caption(f"📅 {date_fr(jour).capitalize()}")
     if not course["france"]:
         st.caption("🌍 Course étrangère : les chevaux ont souvent moins d'historique, le score est moins fiable.")
+    surveiller_course(course, partants)
     depart=depart_de(course,jour)
     retrospective=not analyse_avant_depart(course,jour,partants)
     if retrospective:
@@ -1484,6 +1531,7 @@ def onglet_courses_du_jour():
         afficher_analyse(course, partants_demo(), poids, poids_marche)
         return
 
+    restaurer_archives()
     vue = st.session_state.get("vue_course")
     if vue == "STRATEGIE":
         st.button("← Retour aux courses", key="retour_strat", on_click=ouvrir_vue, args=(None,))
@@ -1668,7 +1716,12 @@ def selections_ia(course: dict, partants: list[dict]) -> list[tuple[str, list[in
         code="QUINTE" if r[0].startswith("Groupe") else ("TIERCE" if r[0].startswith("Tiercé") else "COUPLE")
         k={"QUINTE":5,"TIERCE":3,"COUPLE":2}[code]
         return code in dispo and len(r[1])==k
-    return sorted((r for r in res if autorise(r)), key=lambda r: ordre[r[0]])
+    gardees, vues = [], set()
+    for r in sorted((r for r in res if autorise(r)), key=lambda r: ordre[r[0]]):
+        if frozenset(r[1]) not in vues:                  # mêmes chevaux dans un autre ordre : une seule fois
+            vues.add(frozenset(r[1]))
+            gardees.append(r)
+    return gardees
 
 
 EXEMPLE_SELECTIONS = "Groupe 1 : 9 3 4 12 5\nGroupe 2 : 4 9 12 3 13\nTiercé 1 : 9 3 4\nTiercé 2 : 4 9 12\nMon ticket : 4 9 6 14 12 3 5"
@@ -1678,6 +1731,7 @@ def detail_course(courses: list[dict]):
     """Arrivée officielle d'une course, contrôle de tes sélections et cumul de ton test."""
     st.markdown('<div class="ck-h2">🔍 Une course en détail <span class="ck-par">contrôle de tes sélections</span></div>',
                 unsafe_allow_html=True)
+    restaurer_archives()
     choix = [libelle(c) for c in courses]
     # par défaut : la course choisie dans 🏇 Courses du jour (sinon le Quinté+), et on la suit quand elle change
     jeu = st.session_state.get("course_jeu")
@@ -1814,6 +1868,8 @@ def detail_course(courses: list[dict]):
                           "Chevaux": r["Chevaux"], "Arrivée": " ".join(map(str, arrivee[:5])),
                           "Nb chevaux": r["_k"], "Bons": r["_bons"], "Dans les 5": r["Dans les 5"], "Places 3–5": r["Places 3–5"], "Gagnant": r["Gagnant"], "Prospectif": True,
                           "Complet": r["Résultat"].startswith("✅")})
+        autres = [h for h in _memoire()["resultats"] if h["Course"] not in {x["Course"] for x in histo}]
+        _memoire()["resultats"][:] = (autres + histo)[-20000:]
         st.success("Résultat enregistré.")
     afficher_cumul(histo)
 
@@ -2391,6 +2447,30 @@ def cle_archive(course: dict) -> str:
     return f"{jour:%d/%m/%Y} R{course.get('reunion')}C{course.get('course')}"
 
 
+@st.cache_resource(show_spinner=False)
+def _memoire() -> dict:
+    """📌 et résultats gardés sur le serveur : ils survivent à une page rechargée ou à un changement de téléphone
+    (jusqu'au prochain redémarrage de l'appli)."""
+    return {"archives": {}, "resultats": []}
+
+
+def restaurer_archives():
+    """Rend à cette session les 📌 et les résultats qu'elle n'a plus. Ce qu'elle a déjà n'est jamais remplacé."""
+    archives = st.session_state.setdefault("archives", {})
+    for cle, a in list(_memoire()["archives"].items()):
+        archives.setdefault(cle, a)
+    if "historique_test" not in st.session_state:
+        st.session_state["historique_test"] = list(_memoire()["resultats"])
+
+
+def garder_archive(cle: str, archive: dict):
+    gardes = _memoire()["archives"]
+    gardes.pop(cle, None)
+    gardes[cle] = archive
+    while len(gardes) > 400:
+        gardes.pop(next(iter(gardes)))
+
+
 def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
     """📌 Capture à l’ouverture et lors d’un changement de données, figée après départ."""
     archives = st.session_state.setdefault("archives", {})
@@ -2455,6 +2535,7 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
         "avant_depart": bool(depart and maintenant < depart),
         "tickets": {k:v for k,v in tickets.items() if v},
     }
+    garder_archive(cle, archives[cle])
     st.session_state["archive_identites"][cle]=ident
     st.session_state["capture_pending"]=None
     st.caption(f"📌 Capture automatique à {maintenant:%H:%M} · export CSV disponible.")
@@ -2464,7 +2545,7 @@ def afficher_archives():
     """Téléchargement / rechargement des pronostics gardés (ils s'effacent si l'appli redémarre)."""
     archives = st.session_state.setdefault("archives", {})
     with st.expander(f"📌 Pronostics gardés avant le départ ({len(archives)} course(s)) — clique pour voir"):
-        st.caption("Seules les courses ouvertes avant leur départ sont capturées. La session peut se perdre : exporte le CSV.")
+        st.caption("Seules les courses ouvertes avant leur départ sont capturées. Elles restent même si tu recharges la page ; un redémarrage (Reboot) les efface : exporte le CSV.")
         fichier = st.file_uploader("Recharger des pronostics gardés (.csv)", type="csv", key="arch_upload")
         if fichier is not None and st.session_state.get("arch_upload_fait") != (fichier.name, fichier.size):
             existantes=set(archives)

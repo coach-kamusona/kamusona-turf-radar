@@ -310,8 +310,9 @@ def get_pronostics(jour: dt.date, reunion: int, course: int) -> dict:
                 if not nouveaux:
                     erreurs.append("réponse sans liste")
                     continue
-                vus = {s.lower() for s, _ in avis}
-                avis += [(s, n) for s, n in nouveaux if s and s.lower() not in vus]
+                for source, nums in nouveaux:            # une source = une seule ligne, même répétée par le PMU
+                    if source and source.lower() not in {x.lower() for x, _ in avis}:
+                        avis.append((source, nums))
                 break
             except (requests.RequestException, ValueError) as err:
                 erreurs.append(type(err).__name__)
