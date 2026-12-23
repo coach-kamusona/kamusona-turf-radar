@@ -967,6 +967,20 @@ def cartes_tickets(tickets: dict[str, list[int]], logique: dict[str, list[int]],
     return cartes
 
 
+def note_gaby(course: dict, partants: list[dict], sim: pd.DataFrame) -> str:
+    """Dit clairement quelle liste sert : celle qui est collée, ou la liste automatique."""
+    if not chevaux_gaby(course, partants, sim)[2]:
+        return " **✅ Ta liste collée est utilisée.**"
+    texte = st.session_state.get(cle_pronos(course)) or ""
+    ref = lire_ref_gaby(texte)
+    cites = {n for _, ns in lire_pronos(texte) for n in ns} | set(ref[1] if ref else [])
+    absents = sorted(cites - {int(float(p["num"])) for p in partants if p.get("num") is not None})
+    if absents:
+        return (f" **⚠️ Ta liste n'est pas utilisée : N°{', N°'.join(map(str, absents))} ne court pas ici.** "
+                "Liste automatique à la place.")
+    return " Automatique, rien à coller."
+
+
 def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
     """🎟️ Mon ticket : 7 boutons, la même présentation pour tous (3 cartes, autres jeux, pourquoi)."""
     cle = f"R{course.get('reunion')}C{course.get('course')}"
@@ -1004,8 +1018,7 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         STYLES[4]: "Les 8 meilleures musiques, puis le groupe pair ou impair"
                    + (" + le meilleur de l'autre groupe." if version == "mixte" else "."),
         STYLES[5]: "Les chevaux sûrs + les oubliés aux plus petites cotes."
-                   + (" Automatique, rien à coller." if style == STYLES[5] and not archive
-                      and chevaux_gaby(course, partants, sim)[2] else ""),
+                   + (note_gaby(course, partants, sim) if style == STYLES[5] and not archive else ""),
         STYLES[6]: "Le sport seul : forme, distance, terrain, historique. Sans les cotes.",
     }
     st.caption(phrases[style] + ("" if style == STYLES[0] else " Entourés en jaune : absents du ticket 👍 Logique."))
@@ -1134,6 +1147,7 @@ def details_performance(r: dict):
 
 def afficher_analyse(course: dict, partants: list[dict], poids: dict, poids_marche: float):
     """Calcule les scores, simule la course et affiche tickets + chevaux prometteurs."""
+    restaurer_pronos(course)
     if sum(poids.values()) == 0:
         st.warning("Mets au moins un critère au-dessus de 0 dans les réglages.")
         return
@@ -2000,6 +2014,43 @@ def onglet_ma_course():
 EXEMPLE_PRONOS = "EXEMPLE (à effacer, colle tes pronos) :\nZEturf IA : 5 3 7 1 11 6 15\nZEturf prono : 7 6 1 5 11 3 15 14\nEquidia : 7 5 6 3 15 1 11 8\nJournal : 5 7 6 1 3 14 11 2"
 
 
+@st.cache_resource(show_spinner=False)
+def _pronos_gardes() -> dict:
+    """Listes collées, gardées sur le serveur : elles survivent au changement de page, de session et d'appareil
+    (jusqu'au prochain redémarrage de l'appli)."""
+    return {}
+
+
+def cle_pronos(course: dict) -> str:
+    return f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}"
+
+
+def garder_pronos(cle: str):
+    """Enregistre la liste dès qu'elle change (ou l'oublie si la case est vidée)."""
+    gardes, texte = _pronos_gardes(), (st.session_state.get(cle) or "")[:4000]
+    if texte.strip():
+        gardes.pop(cle, None)
+        gardes[cle] = texte
+        while len(gardes) > 200:                       # les plus anciennes partent d'abord
+            gardes.pop(next(iter(gardes)))
+    else:
+        gardes.pop(cle, None)
+
+
+def effacer_pronos(cle: str):
+    st.session_state[cle] = ""
+    _pronos_gardes().pop(cle, None)
+
+
+def restaurer_pronos(course: dict):
+    """Remet la liste collée et le réglage quand Streamlit les a oubliés (page quittée, téléphone en veille…)."""
+    cle = cle_pronos(course)
+    if cle not in st.session_state and cle in _pronos_gardes():
+        st.session_state[cle] = _pronos_gardes()[cle]
+    if "cons_poids" not in st.session_state and "cons_poids_garde" in st.session_state:
+        st.session_state["cons_poids"] = st.session_state["cons_poids_garde"]
+
+
 def bloc_consensus(course, partants):
     """🗳️ Consensus de la presse (comptage des journaux), avec le mode d'emploi pour tout le monde."""
     st.markdown('<div class="ck-h2">🗳️ Consensus de la presse <span class="ck-par">croisé avec l\'IA Kamusona</span></div>',
@@ -2013,22 +2064,30 @@ def bloc_consensus(course, partants):
         "(ex. `Equidia : 7 5 6 3 15 1 11 8`).\n"
         "4. Colle tout dans la case ci-dessous et clique sur **🗳️ Calculer le consensus**.\n\n"
         "Les numéros cités le plus souvent passent devant, puis l'appli les croise avec l'avis de l'**IA Kamusona**.")
-    cle_cons = f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}"
+    cle_cons = cle_pronos(course)
     texte = st.text_area("Pronostics (une ligne par journal)", height=170, key=cle_cons,
+                         on_change=garder_pronos, args=(cle_cons,),
                          placeholder=EXEMPLE_PRONOS,
                          help="Format : Nom de la source : numéros dans l'ordre. "
                               "Le 1er cité vaut 8 points, le 2e 7 points… le 8e 1 point.")
-    poids_moteur = st.slider("Poids de l'avis de l'IA Kamusona", 0, 100, 100, step=10,
-                             key="cons_poids", help="100 (par défaut) = seulement l'IA · baisse-le pour donner du poids aux pronostiqueurs · 0 = seulement la presse") / 100
-    if not st.button("🗳️ Calculer le consensus", key="cons_go"):
+    # des boutons, pas un curseur : le doigt ne peut plus le bouger en faisant défiler la page
+    choix_poids = st.radio("Poids de l'avis de l'IA Kamusona", [100, 80, 60, 40, 20, 0], horizontal=True, key="cons_poids",
+                           format_func=lambda v: {100: "100 · IA seule", 0: "0 · presse seule"}.get(v, str(v)),
+                           help="100 = l'IA seule choisit les chevaux de tête · plus bas = la presse compte plus")
+    st.session_state["cons_poids_garde"] = choix_poids
+    poids_moteur = choix_poids / 100
+    st.button("🗳️ Calculer le consensus", key="cons_go")
+    if not texte.strip():
         st.caption("Astuce : plus tu colles de sources différentes (au moins 4), plus le consensus est fiable.")
         return
+    st.caption("✅ Liste enregistrée : elle reste là si tu changes de page ou de réglage.")
+    st.button("🗑️ Effacer la liste", key="cons_effacer", on_click=effacer_pronos, args=(cle_cons,))
 
     pronos = lire_pronos(texte)
     if not pronos:
         ref = lire_ref_gaby(texte)
         if ref:                                   # seulement la ligne « Gaby: » : on montre quand même la méthode
-            st.success("👴 Liste enregistrée : regarde le bouton 👴 Gaby dans 🎟️ Mon ticket.")
+            st.success("👴 Liste Gaby prise en compte : regarde le bouton 👴 Gaby dans 🎟️ Mon ticket.")
             st.caption("Ajoute aussi les pronos de la presse pour avoir le consensus complet.")
             return
         st.warning("Aucun pronostic reconnu. Exemple de ligne :  ZEturf : 7 6 1 5 11")
@@ -2434,7 +2493,7 @@ def page_strategie():
         ("🗳️ 6. Le consensus de la presse",
          "Tu colles les pronostics des journaux (une ligne par journal). Pour chaque journal : "
          "1er cité = **8 points**, 2e = 7… 8e = 1 point. On additionne sur toutes les sources.\n\n"
-         "Ce classement est ensuite **croisé avec l'IA Kamusona** selon le curseur « Poids de l'avis de l'IA ». "
+         "Ce classement est ensuite **croisé avec l'IA Kamusona** selon le réglage « Poids de l'avis de l'IA ». "
          "Une même source collée deux fois n'est comptée qu'une fois, et les non-partants sont retirés.\n\n"
          "**🔎 Radar et 👴 méthode Gaby** : le radar cherche les chevaux **oubliés par la presse** (hors de son "
          "top 8) qui ont un signe fort. La **méthode Gaby**, celle du grand frère Gaby Tshik, part de la liste "
