@@ -48,7 +48,7 @@ def rediger(course: dict, sim: pd.DataFrame, consensus: pd.DataFrame | None = No
 
     # ----- en-tête
     titre = " · ".join(str(x) for x in [
-        course.get("hippodrome"), f"R{course['reunion']}C{course['course']}" if course.get("reunion") else None,
+        course.get("hippodrome"), ("R%sC%s" % tuple(course.get("rc") or (course["reunion"], course["course"]))) if course.get("reunion") else None,
         course.get("nom"), disc, f"{course['distance']} m" if course.get("distance") else None,
         f"{len(df)} partants"] if x)
     lignes.append(f"### 🤖 Pronostic IA Kamusona\n**{titre}**")

@@ -15,6 +15,8 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
+from page_zeturf import est_page_zeturf, lire_page
+
 import pmu_client as pmu
 from consensus import (calculer_consensus, croiser, lire_pronos, lire_ref_gaby, methode_gaby,
                        radar_outsiders)
@@ -581,9 +583,10 @@ def fiche_course(course: dict):
     if course.get("quinte"):
         chips.append('<span class="ck-chip r">⭐ Quinté+</span>')
     pays = (" · " + esc(course["pays_nom"])) if course.get("pays_nom") and not course.get("france") else ""
+    num_r, num_c = course.get("rc") or (course["reunion"], course["course"])
     st.markdown(
         f'<div class="ck-card ck-course">'
-        f'<div class="ck-badge">R{esc(course["reunion"])}<br>C{esc(course["course"])}'
+        f'<div class="ck-badge">R{esc(num_r)}<br>C{esc(num_c)}'
         f'<small>{esc(course["heure"])}</small></div>'
         f'<div><div class="ck-cname">{esc(course["nom"]) or "Course"}</div>'
         f'<div class="ck-sub">{esc(course.get("drapeau", ""))} {esc(course["hippodrome"])}{pays}</div>'
@@ -2044,28 +2047,47 @@ def lire_liste(texte: str):
     return (pd.DataFrame(lignes) if lignes else None), LETTRE_VERS_DISC.get(disc)
 
 
+def lire_collage(texte: str):
+    """Page ZEturf entière ou liste « une ligne par cheval ». Renvoie (tableau, discipline, infos)."""
+    chevaux, infos = lire_page(texte)
+    if chevaux:
+        noms = {v: k for k, v in COLS_SAISIE.items()}
+        lignes = [{**{col: None for col in COLS_SAISIE}, **{noms[k]: v for k, v in c.items()}} for c in chevaux]
+        lettres = re.findall(r"[a-z]", "".join(c["musique"] for c in chevaux))
+        disc = infos.get("discipline") or (LETTRE_VERS_DISC.get(max(set(lettres), key=lettres.count)) if lettres else None)
+        return pd.DataFrame(lignes), disc, infos
+    if est_page_zeturf(texte):          # page reconnue mais illisible : surtout ne rien inventer
+        return None, None, {}
+    return (*lire_liste(texte), {})
+
+
 def onglet_ma_course():
-    st.caption("Colle ici les partants d'une course **hors PMU**, puis clique sur ✨ Analyser.")
-    with st.expander("ℹ️ À quoi sert cet onglet — clique pour lire"):
+    st.caption("Colle ici une course **hors PMU** (la page ZEturf entière, sans rien trier), puis clique sur ✨ Analyser.")
+    with st.expander("ℹ️ Comment faire — clique pour lire"):
         st.markdown("Les courses du **PMU** sont déjà toutes dans **🏇 Courses du jour**, rien à saisir. "
-                    "Cet onglet sert seulement pour une course **hors PMU** (ZEturf « EXCLU », course étrangère…) : "
-                    "copie sa liste de partants sur le site et colle-la ici, une ligne par cheval "
-                    "(N° Nom Musique Cote).")
+                    "Cet onglet sert seulement pour une course **hors PMU** (ZEturf « EXCLU », course étrangère…).\n\n"
+                    "**Sur ordinateur :** ouvre la course sur ZEturf, puis **Ctrl + A** et **Ctrl + C**. "
+                    "Clique dans la case ci-dessous, fais **Ctrl + V**, puis touche ✨ Analyser. "
+                    "L'appli garde les chevaux et jette le reste.\n\n"
+                    "**Sinon :** une ligne par cheval (N° Nom Musique Cote).")
     texte = st.text_area("Liste des partants", key="liste_collee", height=170, label_visibility="collapsed",
-                         placeholder="Une ligne par cheval : N° Nom Musique Cote\n"
+                         placeholder="Colle ici la page ZEturf entière\n\nou une ligne par cheval : N° Nom Musique Cote\n"
                                      "1 GONELLI 3p 1p 1p 6p 7p 7.2\n2 MACALLAN 7p 4p 3p 5p 1p 15.4")
     if st.button("✨ Analyser cette course", key="btn_coller", type="primary"):
-        tableau, disc = lire_liste(texte)
+        tableau, disc, infos = lire_collage(texte)
         if tableau is None:
-            st.warning("Je n'ai reconnu aucune ligne. Chaque ligne doit commencer par le numéro du cheval.")
+            st.warning("Je n'ai pas trouvé les chevaux. Copie la page depuis un **ordinateur**, là où on voit la liste "
+                       "des partants, ou écris une ligne par cheval en commençant par son numéro.")
             st.session_state.pop("course_collee", None)
         else:
-            st.session_state["course_collee"] = (tableau, disc)
+            st.session_state["course_collee"] = (tableau, disc, infos)
     if "course_collee" not in st.session_state:
         return
 
-    tableau, disc = st.session_state["course_collee"]
-    if disc:
+    tableau, disc, infos = st.session_state["course_collee"]
+    if disc and infos:
+        discipline = disc
+    elif disc:
         discipline = disc
         st.caption(f"Discipline détectée automatiquement : **{disc}**.")
     else:
@@ -2086,8 +2108,23 @@ def onglet_ma_course():
 
     course = norm_course({
         "reunion": "P", "course": "1", "heure": "—", "nom": "Course collée", "hippodrome": "hors PMU",
-        "drapeau": "📋", "discipline": discipline, "distance": None, "partants": len(partants),
+        "drapeau": "📋", "discipline": discipline, "distance": None,
+        "partants": sum(1 for p in partants if not p["non_partant"]),
     })
+    if infos:
+        course.update({k: infos[k] for k in ("hippodrome", "heure", "nom", "distance", "terrain", "corde") if infos.get(k)})
+        if infos.get("r"):
+            course["course"], course["rc"] = f"{infos['r']}-{infos['c']}", (infos["r"], infos["c"])
+        absents = [str(p["num"]) for p in partants if p["non_partant"]]
+        sans_cote = [str(p["num"]) for p in partants if not p["non_partant"] and pd.isna(p.get("cote"))]
+        st.success(f"✅ Page ZEturf lue : **{course['partants']} partants**"
+                   + (f", {len(absents)} non-partant{'s' if len(absents) > 1 else ''} écarté{'s' if len(absents) > 1 else ''} "
+                      f"({', '.join(absents)})" if absents else "") + ".")
+        if sans_cote:
+            st.warning(f"Pas de cote trouvée pour : {', '.join(sans_cote)}.")
+        if infos.get("date") and infos["date"] != f"{dt.datetime.now(PARIS_TZ):%d/%m/%Y}":
+            st.warning(f"⚠️ Cette page date du {infos['date']}, pas d'aujourd'hui.")
+        st.caption("Cotes du moment où tu as copié la page : recopie-la juste avant le départ si elles ont bougé.")
     st.divider()
     fiche_course(course)
     afficher_analyse(course, partants, poids, poids_marche)

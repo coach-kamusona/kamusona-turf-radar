@@ -79,3 +79,8 @@ et capture figée après départ.
 - Correction après audit : les boutons Équilibré, Surprises et Pair / Impair gardent leurs tickets d'origine (prix, cercles jaunes, remplaçant) ; seul le bouton Performance utilise le nouveau moteur. — Coach Kamusona
 - Pair / Impair : choix 🅰️ Strict / 🅱️ Mixte ; tickets cachés affichés aussi quand seul le Trio est proposé ; conseil petite course masqué à partir de 9 partants. — Coach Kamusona
 - 7 boutons identiques dans Mon ticket : 3 cartes, « Autres jeux », « Pourquoi ces chevaux ». Doublons du bas supprimés. Course partie : tickets et radar figés d'après la capture 📌. Bilan comparant les 7 boutons. 71 tests. — Coach Kamusona
+- Gaby automatique sans rien coller (liste devinée : favoris du matin + meilleurs sur le papier ; une liste collée passe devant ; bilan séparé). Collecte du soir réparée après minuit, avec rattrapage. 75 tests. — Coach Kamusona
+- Liste de la presse gardée (changement de réglage, de page, de téléphone) ; curseur remplacé par des boutons ; « Ta liste collée est utilisée » sous Gaby ; bouton Effacer. 77 tests. — Coach Kamusona
+- Gaby charge la liste d'Equidia depuis le PMU (secours : liste devinée) ; bouton 📥 Remplir avec la presse du PMU. 82 tests. — Coach Kamusona
+- Page qui se met à jour seule au départ et à l'arrivée ; 📌 et résultats gardés sur le serveur ; sources et Couplés en double retirés. 85 tests. — Coach Kamusona
+- 📋 Course hors PMU : on colle la page ZEturf entière (Ctrl + A), l'appli retrouve seule les chevaux, non-partants, cotes, hippodrome et heure. — Coach Kamusona

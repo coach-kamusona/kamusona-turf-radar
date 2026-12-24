@@ -19,9 +19,14 @@ from demo import COURSE_DEMO, partants_demo
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
 
-def ouvrir(monkeypatch, terminee):
+RIEN = {"equidia": None, "avis": [], "etat": "rien reçu"}
+PRONOS_PMU = {"v": RIEN}
+
+def ouvrir(monkeypatch, terminee, vider=True):
     import streamlit as st
     st.cache_data.clear()
+    if vider:
+        st.cache_resource.clear()
     maintenant = dt.datetime.now(ZoneInfo("Europe/Paris"))
     heure = "00:00" if terminee else "23:59"
     c = dict(COURSE_DEMO, heure=heure, terminee=terminee,
@@ -32,6 +37,7 @@ def ouvrir(monkeypatch, terminee):
     ps = partants_demo()
     if terminee:
         ps[0]["place"] = 1
+    monkeypatch.setattr(pmu, "get_pronostics", lambda *a: PRONOS_PMU["v"])
     monkeypatch.setattr(pmu, "get_programme", lambda *a: [])
     monkeypatch.setattr(pmu, "lister_courses", lambda *a: [c])
     monkeypatch.setattr(pmu, "get_partants", lambda *a: ps)
@@ -305,3 +311,100 @@ def test_course_avec_trio_seulement(monkeypatch):
     for s in ("👍 Logique", "😲 Surprises", "👪 Pair / Impair"):
         _style(at, s)
         assert [n for n, _ in _cartes(at)[0]][:2] == ["Trio", "Couplé"], s
+
+def test_gaby_automatique_puis_collee(monkeypatch):
+    at = ouvrir(monkeypatch, False)
+    _style(at, "👴 Gaby")
+    assert any("Automatique, rien à coller" in c.value for c in at.caption)
+    auto = _nums(_cartes(at))
+    assert len(auto["Quinté+"]) == 5
+    a = next(iter(at.session_state["archives"].values()))
+    assert "Gaby auto · Quinté+" in a["tickets"] and "Gaby · Quinté+" not in a["tickets"]
+    next(t for t in at.text_area if t.label.startswith("Pronostics")).set_value(GABY).run()
+    assert not at.exception and not any("Automatique, rien à coller" in c.value for c in at.caption)
+    a = next(iter(at.session_state["archives"].values()))
+    assert "Gaby · Quinté+" in a["tickets"] and "Gaby auto · Quinté+" not in a["tickets"]
+    next(t for t in at.text_area if t.label.startswith("Pronostics")).set_value("").run()
+    assert _nums(_cartes(at)) == auto
+    _partir(monkeypatch, at)
+    assert _nums(_cartes(at)) == auto
+
+
+def _zone(at):
+    return next(t for t in at.text_area if t.label.startswith("Pronostics"))
+
+def test_liste_collee_reste(monkeypatch):
+    at = ouvrir(monkeypatch, False)
+    _zone(at).set_value(GABY).run()
+    poids = next(x for x in at.radio if x.label.startswith("Poids de l'avis"))
+    assert poids.value == 100 and not any(s.key == "cons_poids" for s in at.slider)
+    for v in (0, 40, 100):
+        next(x for x in at.radio if x.label.startswith("Poids de l'avis")).set_value(v).run()
+        assert not at.exception and _zone(at).value == GABY
+        assert any("Sources lues" in m.value for m in at.markdown)      # le résultat reste aussi
+    next(x for x in at.radio if x.label.startswith("Poids de l'avis")).set_value(40).run()
+    next(b for b in at.button if "Retour" in b.label).click().run()
+    assert not any(t.label.startswith("Pronostics") for t in at.text_area)
+    at.button(key="btn_quinte").click().run()
+    assert not at.exception and _zone(at).value == GABY
+    assert next(x for x in at.radio if x.label.startswith("Poids de l'avis")).value == 40
+    _style(at, "👴 Gaby")
+    assert any("Ta liste collée est utilisée" in c.value for c in at.caption)
+    # nouvelle session (autre téléphone, page rechargée)
+    at2 = ouvrir(monkeypatch, False, vider=False)
+    assert _zone(at2).value == GABY
+    next(b for b in at2.button if "Effacer la liste" in b.label).click().run()
+    assert not at2.exception and _zone(at2).value == ""
+    assert _zone(ouvrir(monkeypatch, False, vider=False)).value == ""
+
+def test_liste_autre_course_signalee(monkeypatch):
+    at = ouvrir(monkeypatch, False)
+    _zone(at).set_value("Gaby: 1 2 3 29").run()
+    _style(at, "👴 Gaby")
+    assert any("N°29 ne court pas ici" in c.value for c in at.caption)
+
+def test_equidia_chargee_toute_seule(monkeypatch):
+    avis = [("Equidia", [1, 2, 3, 5]), ("Le Parisien", [6, 1, 2, 3]), ("Europe 1", [2, 6, 1, 4]), ("Paris-Turf", [1, 6, 2, 5])]
+    monkeypatch.setitem(PRONOS_PMU, "v", {"equidia": avis[0], "avis": avis, "etat": "Equidia trouvé"})
+    at = ouvrir(monkeypatch, False)
+    _style(at, "👴 Gaby")
+    assert any("Liste d'Equidia chargée toute seule" in c.value for c in at.caption)
+    assert any("La liste d'Equidia" in m.value and "1 · 2 · 3 · 5" in m.value for m in at.markdown)
+    seule = _nums(_cartes(at))["Couplé"]
+    assert not set(seule) & {1, 2, 3, 5}
+    assert "Gaby · Quinté+" in next(iter(at.session_state["archives"].values()))["tickets"]
+    # une liste collée passe devant ; même liste collée = mêmes oubliés
+    _zone(at).set_value("Gaby: 1 2 3 5").run()
+    assert any("Ta liste collée est utilisée" in c.value for c in at.caption)
+    assert _nums(_cartes(at))["Couplé"] == seule
+    next(b for b in at.button if "Effacer la liste" in b.label).click().run()
+    next(b for b in at.button if "Remplir avec la presse du PMU (4)" in b.label).click().run()
+    assert not at.exception and "Gaby: 1 2 3 5" in _zone(at).value and "Europe 1 : 2 6 1 4" in _zone(at).value
+    assert any("Sources lues : 4" in m.value for m in at.markdown)
+
+def test_equidia_autre_course_ignoree(monkeypatch):
+    monkeypatch.setitem(PRONOS_PMU, "v", {"equidia": ("Equidia", [1, 2, 28]), "avis": [("Equidia", [1, 2, 28])], "etat": "x"})
+    at = ouvrir(monkeypatch, False)
+    _style(at, "👴 Gaby")
+    assert any("Automatique, rien à coller" in c.value for c in at.caption)
+
+def test_captures_survivent_a_une_page_rechargee(monkeypatch):
+    at = ouvrir(monkeypatch, False)
+    cle, a = next(iter(at.session_state["archives"].items()))
+    at2 = ouvrir(monkeypatch, True, vider=False)          # nouvelle session, course finie
+    assert at2.session_state["archives"][cle]["horodatage"] == a["horodatage"]
+
+def test_quand_recharger():
+    import ast, datetime as d
+    src = APP if isinstance(APP, str) else str(APP)
+    arbre = ast.parse(open(src, encoding="utf-8").read())
+    ns = {"dt": d}
+    noms = ("etat_course", "doit_recharger")
+    exec(compile(ast.Module([n for n in arbre.body if getattr(n, "name", "") in noms], []), src, "exec"), ns)
+    f, dep = ns["doit_recharger"], d.datetime(2026, 12, 23, 15, 57)
+    apres = dep + d.timedelta(minutes=10)
+    vide, prov, offi = ((), False), {"arrivee": [5, 12, 4]}, {"arrivee": [5, 12, 4], "arrivee_officielle": True}
+    assert not f(vide, True, None, dep, dep - d.timedelta(seconds=5)) and f(vide, True, None, dep, dep)
+    assert not f(vide, False, None, dep, apres) and not f(vide, False, {"arrivee": []}, dep, apres)
+    assert f(vide, False, prov, dep, apres)
+    assert not f(((5, 12, 4), False), False, prov, dep, apres) and f(((5, 12, 4), False), False, offi, dep, apres)
