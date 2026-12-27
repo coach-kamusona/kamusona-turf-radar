@@ -818,12 +818,14 @@ def conseil_petite_course(course: dict, sim: pd.DataFrame):
                     "- Note tes mises dans le **📒 Journal** pour voir si ces courses te rapportent plus que les Quintés.")
 
 
-STYLES = ["👍 Logique", "⚖️ Équilibré", "😲 Surprises", "🎲 Hasard pondéré", "👪 Pair / Impair", "👴 Gaby", "🏇 Performance"]
-STYLES_DEVANT = [STYLES[0], STYLES[6], STYLES[2], STYLES[5]]      # toujours visibles
+STYLES = ["👍 Logique", "⚖️ Équilibré", "😲 Surprises", "🎲 Hasard pondéré", "👪 Pair / Impair", "👴 Gaby", "🏇 Performance",
+          "🧭 Déduction"]
+STYLES_DEVANT = [STYLES[7], STYLES[0], STYLES[6], STYLES[2], STYLES[5]]      # toujours visibles
 STYLES_PLUS = [STYLES[1], STYLES[4], STYLES[3]]                   # derrière « ➕ Autres styles »
 AUTRES_STYLES = "➕ Autres styles"
 NOMS_STYLE = {STYLES[0]: "Logique", STYLES[1]: "Équilibré", STYLES[2]: "Surprises", STYLES[3]: "Hasard",
-              STYLES[4]: "Pair/Impair", STYLES[5]: "Gaby", STYLES[6]: "Performance"}
+              STYLES[4]: "Pair/Impair", STYLES[5]: "Gaby", STYLES[6]: "Performance", STYLES[7]: "Déduction"}
+VOTANTS = [STYLES[0], STYLES[6], STYLES[2], STYLES[5], STYLES[1], STYLES[4]]      # tous sauf le 🎲 Hasard
 REGLE_COURTE = {"Quinté+": "les 5 premiers", "Quarté+": "les 4 premiers", "Tiercé": "les 3 premiers",
                 "Trio": "les 3 premiers, sans ordre", "Super 4": "les 4 premiers, ordre exact",
                 "2 sur 4": "2 dans les 4 premiers", "Multi en 4": "les 4 premiers, sans ordre",
@@ -935,6 +937,19 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
         debut = "Performance · "
         return {k[len(debut):]: list(v) for k, v in analyser_performance(course, partants)["tickets"].items()
                 if k.startswith(debut)}
+    if style == STYLES[7]:
+        d = deduction(course, partants, sim)
+        if not d:
+            return {}
+        out = {}
+        for _code, nom, k, _top, _ordre in jeux_course(course, len(sim)):
+            if d["oublie"] and k == 5:                   # l'oublié ne prend qu'une place, au Quinté seulement
+                nums = [n for n in d["ordre"] if n != d["oublie"]][:4] + [d["oublie"]]
+            else:
+                nums = d["ordre"][:k]
+            if len(nums) == k:
+                out[nom] = nums
+        return out
     if style == STYLES[1]:
         bases, complement, _v, _e = calcul_mix(partants, sim, course)
         tete = bases + complement
@@ -966,6 +981,46 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
         if len(nums) == k and len(set(nums)) == k:
             out[nom] = nums
     return out
+
+
+def deduction(course: dict, partants: list[dict], sim: pd.DataFrame) -> dict:
+    """🧭 Fait voter les 6 méthodes et en tire une seule réponse.
+
+    Chaque méthode vote pour son ticket de 5 chevaux (3 chevaux à moins de 10 partants).
+    solides : au moins 5 voix sur 6 ; discuter : la moitié ou plus ; oublie : un cheval de Gaby ou du Radar.
+    """
+    grand = len(sim) >= 10
+    pari = "Quinté+" if grand else "Tiercé"
+    tout = {**course, "paris": sorted({g[0] for g in perf.GAMES}), "types_paris": []}      # vote même sans Quinté proposé
+    votes, total = {}, 0
+    for style in VOTANTS:
+        try:
+            nums = tickets_par_style(tout, partants, sim, style).get(pari)
+        except Exception:  # noqa: BLE001 — une méthode en panne ne vote pas
+            nums = None
+        if not nums:
+            continue
+        total += 1
+        for n in nums:
+            votes.setdefault(int(n), []).append(style)
+    if total < 3:
+        return {}
+    rang = {n: i for i, n in enumerate(ordre_par(sim, "p_top5"))}
+    ordre = sorted(rang, key=lambda n: (-len(votes.get(n, [])), rang[n]))
+    part = {n: len(votes.get(n, [])) / total for n in ordre}
+    solides = [n for n in ordre if part[n] >= 0.8]
+    discuter = [n for n in ordre if 0.5 <= part[n] < 0.8]
+    oublie, par = None, ""
+    if grand:
+        gaby = chevaux_gaby(course, partants, sim)[1]
+        radar = [int(n) for n in analyse_hidden(course, partants)["candidates"]]
+        reste = [n for n in dict.fromkeys(gaby + radar) if n not in ordre[:4]]
+        if reste:
+            oublie = max(reste, key=lambda n: ((n in gaby) + (n in radar), -reste.index(n)))
+            par = " et ".join(x for x, ok in (("Gaby", oublie in gaby), ("Radar", oublie in radar)) if ok)
+    return {"total": total, "ordre": ordre, "votes": {n: len(v) for n, v in votes.items()},
+            "qui": {n: [NOMS_STYLE[x] for x in v] for n, v in votes.items()},
+            "solides": solides, "discuter": discuter, "oublie": oublie, "par": par}
 
 
 def archive_figee(course: dict, partants: list[dict]) -> dict | None:
@@ -1065,8 +1120,31 @@ def niveau_course(sim: pd.DataFrame) -> str:
     return "⚠️ **Course floue** : aucun cheval vraiment régulier. Mieux vaut passer."
 
 
+def fiche_deduction(course: dict, partants: list[dict], sim: pd.DataFrame) -> str:
+    """🧭 Le résumé lisible : solides, à discuter, l'oublié, et faut-il jouer ou passer."""
+    d = deduction(course, partants, sim)
+    if not d:
+        return ""
+    voix = lambda nums: " · ".join(f"**{n}** ({d['votes'][n]}/{d['total']})" for n in nums)
+    lignes = [f"🛡️ Solides : {voix(d['solides'])}" if d["solides"] else "🛡️ Solides : aucun"]
+    if d["discuter"]:
+        lignes.append(f"🤔 À discuter : {voix(d['discuter'])}")
+    if d["oublie"]:
+        lignes.append(f"👴 L'oublié à glisser : **{d['oublie']}** ({d['par']})")
+    niveau = niveau_course(sim)
+    if not d["solides"]:
+        lignes.append("⚠️ **Tes méthodes ne sont pas d'accord : mieux vaut passer.**")
+    elif "Course floue" in niveau:
+        lignes.append("⚠️ **Aucun cheval vraiment régulier : mieux vaut passer.**")
+    elif "Course moyenne" in niveau:
+        lignes.append("🟡 **Course moyenne : petite mise.**")
+    elif "Course sûre" in niveau:
+        lignes.append("🛡️ **Course sûre** : au moins 3 chevaux réguliers. Jamais gagnée d'avance.")
+    return "\n\n".join(lignes)
+
+
 def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
-    """🎟️ Mon ticket : 7 boutons, la même présentation pour tous (3 cartes, autres jeux, pourquoi)."""
+    """🎟️ Mon ticket : 🧭 Déduction + 7 méthodes, la même présentation pour tous (3 cartes, autres jeux, pourquoi)."""
     cle = f"R{course.get('reunion')}C{course.get('course')}"
     st.markdown('<div class="ck-h2">🎟️ Mon ticket <span class="ck-par">choisis ton style</span></div>',
                 unsafe_allow_html=True)
@@ -1108,6 +1186,7 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         STYLES[5]: "Les chevaux sûrs + les oubliés aux plus petites cotes."
                    + (note_gaby(course, partants, sim) if style == STYLES[5] and not archive else ""),
         STYLES[6]: "Le sport seul : forme, distance, terrain, historique. Sans les cotes.",
+        STYLES[7]: "Tes méthodes votent, voici la réponse. (6/6) = choisi par 6 méthodes sur 6.",
     }
     st.caption(phrases[style] + ("" if style == STYLES[0] else " Entourés en jaune : absents du ticket 👍 Logique."))
     if style == STYLES[0] and not archive and (mode_demo or course.get("reunion") == "P"
@@ -1115,6 +1194,13 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         niveau = niveau_course(sim)
         if niveau:
             st.markdown(niveau)
+    if style == STYLES[7]:
+        try:
+            fiche = archive.get("deduction", "") if archive else fiche_deduction(course, partants, sim)
+        except Exception:  # noqa: BLE001
+            fiche = ""
+        if fiche:
+            st.markdown(fiche)
     if style == STYLES[5]:                               # qui vient de Gaby, qui vient de la presse
         try:
             gaby, par = ((archive["tickets"].get("👴 Gaby (chevaux)") or [], archive.get("gaby_ref") or "la presse")
@@ -1209,6 +1295,14 @@ def pourquoi_style(course: dict, partants: list[dict], sim: pd.DataFrame, style:
         st.caption("Pour la vraie méthode de Gaby, colle la liste d'Equidia dans 🗳️ Consensus (« Gaby: 3 2 14 … »)." if devinee else
                    f"Les 3 plus petites cotes (30 au plus) des chevaux {origine}.")
         st.caption(f"Equidia au PMU : {recu['etat']}.")
+    elif style == STYLES[7]:
+        d = deduction(course, partants, sim)
+        noms = {int(float(p["num"])): p.get("nom") for p in partants if p.get("num") is not None}
+        st.dataframe(pd.DataFrame([{"N°": n, "Cheval": noms.get(n), "Voix": f"{d['votes'][n]}/{d['total']}",
+                                    "Choisi par": ", ".join(d["qui"][n])} for n in d["ordre"] if d["votes"].get(n)]),
+                     hide_index=True, use_container_width=True)
+        st.caption("Le 🎲 Hasard ne vote pas. Les méthodes partagent une partie des données : 6 voix ne sont pas "
+                   "6 preuves. À égalité de voix, le plus probable passe devant.")
     else:
         details_performance(analyser_performance(course, partants))
 
@@ -2601,7 +2695,7 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
         return
     tickets = {}
     graine = st.session_state.get(f"graine_R{course.get('reunion')}C{course.get('course')}", 1)
-    for style in STYLES:                                 # les 7 boutons, exactement comme à l'écran
+    for style in STYLES:                                 # les 8 boutons, exactement comme à l'écran
         for version in (("strict", "mixte") if style == STYLES[4] else ("strict",)):
             try:
                 for pari, nums in tickets_par_style(course, partants, sim, style, graine, version).items():
@@ -2626,6 +2720,10 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
         if r.get("baseline"):tickets["🔎 Radar témoin technique (même taille)"]=r["baseline"]
     except Exception as e:
         st.warning(f"Radar non archivé : {e}.")
+    try:
+        texte_deduction = fiche_deduction(course, partants, sim)
+    except Exception:  # noqa: BLE001
+        texte_deduction = ""
     gaby_ref = ""
     try:
         gaby, gaby_ref = oublies_gaby(course, partants, sim)
@@ -2642,6 +2740,7 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
         "heure_capture": maintenant.strftime("%H:%M"), "horodatage": maintenant.isoformat(timespec="seconds"),
         "avant_depart": bool(depart and maintenant < depart),
         "tickets": {k:v for k,v in tickets.items() if v}, "gaby_ref": gaby_ref,
+        "deduction": texte_deduction,
     }
     garder_archive(cle, archives[cle])
     st.session_state["archive_identites"][cle]=ident

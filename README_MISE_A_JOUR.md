@@ -84,3 +84,8 @@ et capture figée après départ.
 - Gaby charge la liste d'Equidia depuis le PMU (secours : liste devinée) ; bouton 📥 Remplir avec la presse du PMU. 82 tests. — Coach Kamusona
 - Page qui se met à jour seule au départ et à l'arrivée ; 📌 et résultats gardés sur le serveur ; sources et Couplés en double retirés. 85 tests. — Coach Kamusona
 - 📋 Course hors PMU : on colle la page ZEturf entière (Ctrl + A), l'appli retrouve seule les chevaux, non-partants, cotes, hippodrome et heure. — Coach Kamusona
+- Une ligne sous 👍 Logique : 🛡️ course sûre / 🟡 moyenne / ⚠️ floue, selon le nombre de chevaux réguliers. Aucune formule ni aucun ticket changé. — Coach Kamusona
+- 💡 Conseil petite course accordé avec la ligne 🛡️ : ⭐ Super 4 conseillé seulement avec 3 chevaux réguliers, sinon affiché « risqué ». — Coach Kamusona
+- 👴 Gaby : ligne « Oubliés par Equidia : … » (figée avec le 📌) ; le bouton 📥 Remplir n'écrit plus la ligne « Gaby: » en double. — Coach Kamusona
+- 4 boutons devant (Logique, Performance, Surprises, Gaby), les 3 autres derrière « ➕ Autres styles » ; tous restent gardés dans les 📌 et le bilan. Texte de Gaby clarifié sans Equidia. — Coach Kamusona
+- 🧭 Déduction : premier bouton, 6 méthodes votent (sans le Hasard) et donnent une seule réponse : solides, à discuter, un oublié, jouer ou passer. Gardée dans les 📌 et comptée à part dans le bilan. 99 tests. — Coach Kamusona

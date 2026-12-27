@@ -53,8 +53,12 @@ def test_onglet_complet():
     cartes = [m.value for m in at.markdown if "Super 4" in m.value and "Couplé" in m.value and "<" in m.value]
     assert cartes
     for style in ("⚖️ Équilibré", "😲 Surprises", "🎲 Hasard pondéré", "👪 Pair / Impair", "👴 Gaby", "🏇 Performance"):
+        if not any(style in x.options for x in at.radio):
+            next(x for x in at.radio if "➕ Autres styles" in x.options).set_value("➕ Autres styles").run()
         next(x for x in at.radio if style in x.options).set_value(style).run()
         assert not at.exception, style
+        if "Gaby" in style:                              # 5 partants : Gaby prévient
+            assert any("peu adaptée" in m.value for m in at.markdown)
 
 
 def test_onglet_page_cassee_et_ancienne_liste():

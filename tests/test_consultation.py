@@ -77,7 +77,7 @@ def test_performance_on_normal_course_and_archive(monkeypatch):
     cards=[m.value for m in at.markdown if '"n">Simple' in m.value and 'class="ck-ticket"' in m.value]
     assert cards and "Quinté+" not in cards[0]
     for family in psel.options:
-        next(x for x in at.radio if x.label=="Style").set_value(family).run()
+        _style(at, family)
         assert not at.exception
     assert not at.exception
     bank=at.session_state["archives"]
@@ -240,8 +240,15 @@ def test_collect_loaded_reuses_existing_program_and_partants(monkeypatch):
 GABY = "Gaby: 1 2 3 5\nZEturf : 1 6 2\nEquidia : 6 1 2\nJournal : 2 1 6"
 
 def _style(at, nom):
-    next(x for x in at.radio if x.label == "Style").set_value(nom).run()
+    devant = next(x for x in at.radio if x.label == "Style")
+    if nom in devant.options:
+        devant.set_value(nom).run()
+    else:                                                # rangé derrière « ➕ Autres styles »
+        devant.set_value("➕ Autres styles").run()
+        next(x for x in at.radio if x.label == "Autres styles").set_value(nom).run()
     assert not at.exception
+
+STYLES7 = ["👍 Logique", "🏇 Performance", "😲 Surprises", "👴 Gaby", "⚖️ Équilibré", "👪 Pair / Impair", "🎲 Hasard pondéré"]
 
 def _cartes(at):
     import re
@@ -272,8 +279,8 @@ def _partir(monkeypatch, at):
 def test_sept_boutons_meme_presentation(monkeypatch):
     at = ouvrir(monkeypatch, False)
     next(t for t in at.text_area if t.label.startswith("Pronostics")).set_value(GABY).run()
-    styles = next(x for x in at.radio if x.label == "Style").options
-    assert len(styles) == 7
+    assert next(x for x in at.radio if x.label == "Style").options == ["🧭 Déduction"] + STYLES7[:4] + ["➕ Autres styles"]
+    styles = ["🧭 Déduction"] + STYLES7
     for s in styles:
         _style(at, s)
         cartes = _cartes(at)
@@ -288,7 +295,7 @@ def test_tickets_figes_apres_depart(monkeypatch):
     for _ in range(3):
         next(b for b in at.button if b.label == "🎲 Nouveau tirage").click().run()
     avant = {}
-    styles = next(x for x in at.radio if x.label == "Style").options
+    styles = ["🧭 Déduction"] + STYLES7
     for s in styles:
         _style(at, s); avant[s] = _nums(_cartes(at))
     _style(at, "👪 Pair / Impair")
@@ -317,7 +324,7 @@ def test_gaby_automatique_puis_collee(monkeypatch):
     _style(at, "👴 Gaby")
     assert any("Automatique, rien à coller" in c.value for c in at.caption)
     auto = _nums(_cartes(at))
-    assert len(auto["Quinté+"]) == 5
+    assert len(auto["Quinté+"]) == 5 and any("Pas de liste Equidia ici" in m.value and "peu adaptée" not in m.value for m in at.markdown)
     a = next(iter(at.session_state["archives"].values()))
     assert "Gaby auto · Quinté+" in a["tickets"] and "Gaby · Quinté+" not in a["tickets"]
     next(t for t in at.text_area if t.label.startswith("Pronostics")).set_value(GABY).run()
@@ -379,7 +386,13 @@ def test_equidia_chargee_toute_seule(monkeypatch):
     assert _nums(_cartes(at))["Couplé"] == seule
     next(b for b in at.button if "Effacer la liste" in b.label).click().run()
     next(b for b in at.button if "Remplir avec la presse du PMU (4)" in b.label).click().run()
-    assert not at.exception and "Gaby: 1 2 3 5" in _zone(at).value and "Europe 1 : 2 6 1 4" in _zone(at).value
+    assert not at.exception and "Gaby" not in _zone(at).value and _zone(at).value.startswith("Equidia : 1 2 3 5")
+    assert _zone(at).value.count("1 2 3 5") == 1 and "Europe 1 : 2 6 1 4" in _zone(at).value
+    assert _nums(_cartes(at))["Couplé"] == seule                         # même référence, mêmes oubliés
+    ligne = [m.value for m in at.markdown if "Oubliés par" in m.value]
+    assert len(ligne) == 1 and "Oubliés par Equidia" in ligne[0]
+    _partir(monkeypatch, at)                                             # après le départ : la même ligne, figée
+    assert [m.value for m in at.markdown if "Oubliés par" in m.value] == ligne
     assert any("Sources lues : 4" in m.value for m in at.markdown)
 
 def test_equidia_autre_course_ignoree(monkeypatch):
@@ -408,3 +421,24 @@ def test_quand_recharger():
     assert not f(vide, False, None, dep, apres) and not f(vide, False, {"arrivee": []}, dep, apres)
     assert f(vide, False, prov, dep, apres)
     assert not f(((5, 12, 4), False), False, prov, dep, apres) and f(((5, 12, 4), False), False, offi, dep, apres)
+
+
+def test_deduction_reponse_unique_et_figee(monkeypatch):
+    base = partants_demo()                                # 13 partants : assez pour un oublié
+    plus = [dict(p, num=len(base) + i + 1, nom=f"EXTRA {i}", cote=12.0 + 4 * i, cote_ref=12.0 + 4 * i)
+            for i, p in enumerate(base[-4:])]
+    monkeypatch.setitem(globals(), "partants_demo", lambda: base + plus)
+    at = ouvrir(monkeypatch, False)
+    assert next(x for x in at.radio if x.label == "Style").value == "🧭 Déduction"      # ouvert dessus
+    fiche = [m.value for m in at.markdown if "Solides :" in m.value]
+    assert len(fiche) == 1 and "/6)" in fiche[0] and "L'oublié à glisser" in fiche[0]
+    tickets = _nums(_cartes(at))
+    import re
+    oublie = int(re.search(r"glisser : \*\*(\d+)", fiche[0])[1])
+    assert tickets["Quinté+"][-1] == oublie and len(set(tickets["Quinté+"])) == 5
+    solides = [int(x) for x in re.findall(r"\*\*(\d+)\*\* \(", fiche[0].split("\n")[0])]
+    assert tickets["Quinté+"][:min(4, len(solides))] == solides[:4]
+    a = next(iter(at.session_state["archives"].values()))
+    assert a["tickets"]["Déduction · Quinté+"] == tickets["Quinté+"]
+    _partir(monkeypatch, at)
+    assert [m.value for m in at.markdown if "Solides :" in m.value] == fiche and _nums(_cartes(at)) == tickets
