@@ -819,12 +819,14 @@ def conseil_petite_course(course: dict, sim: pd.DataFrame):
 
 
 STYLES = ["👍 Logique", "⚖️ Équilibré", "😲 Surprises", "🎲 Hasard pondéré", "👪 Pair / Impair", "👴 Gaby", "🏇 Performance",
-          "🧭 Déduction"]
-STYLES_DEVANT = [STYLES[7], STYLES[0], STYLES[6], STYLES[2], STYLES[5]]      # toujours visibles
-STYLES_PLUS = [STYLES[1], STYLES[4], STYLES[3]]                   # derrière « ➕ Autres styles »
+          "🧭 Déduction", "👨‍🍳 Recette du Coach"]
+STYLES_DEVANT = [STYLES[7], STYLES[8], STYLES[0], STYLES[6], STYLES[4], STYLES[5], STYLES[2]]      # toujours visibles
+STYLES_PLUS = [STYLES[1], STYLES[3]]                   # derrière « ➕ Autres styles »
 AUTRES_STYLES = "➕ Autres styles"
 NOMS_STYLE = {STYLES[0]: "Logique", STYLES[1]: "Équilibré", STYLES[2]: "Surprises", STYLES[3]: "Hasard",
-              STYLES[4]: "Pair/Impair", STYLES[5]: "Gaby", STYLES[6]: "Performance", STYLES[7]: "Déduction"}
+              STYLES[4]: "Pair/Impair", STYLES[5]: "Gaby", STYLES[6]: "Performance", STYLES[7]: "Déduction", STYLES[8]: "Recette"}
+# 👨‍🍳 taille du ticket : (solides, à discuter), puis l'oublié en dernier
+RECETTE = {3: (1, 1), 4: (2, 1), 5: (2, 2)}
 VOTANTS = [STYLES[0], STYLES[6], STYLES[2], STYLES[5], STYLES[1], STYLES[4]]      # tous sauf le 🎲 Hasard
 REGLE_COURTE = {"Quinté+": "les 5 premiers", "Quarté+": "les 4 premiers", "Tiercé": "les 3 premiers",
                 "Trio": "les 3 premiers, sans ordre", "Super 4": "les 4 premiers, ordre exact",
@@ -939,6 +941,9 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
         debut = "Performance · "
         return {k[len(debut):]: list(v) for k, v in analyser_performance(course, partants)["tickets"].items()
                 if k.startswith(debut)}
+    if style == STYLES[8]:
+        d = deduction(course, partants, sim)
+        return {nom: nums for _c, nom, k, _t, _o in jeux_course(course, len(sim)) if (nums := cuisiner(d, k))}
     if style == STYLES[7]:
         d = deduction(course, partants, sim)
         if not d:
@@ -1025,6 +1030,22 @@ def deduction(course: dict, partants: list[dict], sim: pd.DataFrame) -> dict:
     return {"total": total, "ordre": ordre, "votes": {n: len(v) for n, v in votes.items()},
             "qui": {n: [NOMS_STYLE[x] for x in v] for n, v in votes.items()},
             "solides": solides, "discuter": discuter, "oublie": oublie, "par": par}
+
+
+def cuisiner(d: dict, k: int) -> list[int]:
+    """👨‍🍳 Trio : 1 solide + 1 à discuter + l'oublié · Quarté : 2 + 1 + 1 · Quinté : 2 + 2 + 1.
+
+    S'il manque un cheval « à discuter », on prend le suivant dans les votes. Sans solide ou sans oublié : rien.
+    """
+    if not d or k not in RECETTE or not d["oublie"]:
+        return []
+    nb_s, nb_d = RECETTE[k]
+    solides = [n for n in d["solides"] if n != d["oublie"]][:nb_s]
+    if not solides:
+        return []
+    pris = solides + [n for n in d["discuter"] if n != d["oublie"]][:nb_d]
+    pris += [n for n in d["ordre"] if n not in pris and n != d["oublie"]][:k - 1 - len(pris)]
+    return pris + [d["oublie"]]
 
 
 def archive_figee(course: dict, partants: list[dict]) -> dict | None:
@@ -1190,7 +1211,8 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
     if not tickets:
         st.caption("Ce bouton n'avait pas de ticket gardé avant le départ." if archive else
                    {STYLES[2]: "Aucun cheval caché repéré pour cette course (pas d'outsider avec un signe fort).",
-                    STYLES[5]: "👴 Pas de ticket : aucun oublié avec une cote de 30 ou moins, ou cotes pas encore publiées."}.get(
+                    STYLES[5]: "👴 Pas de ticket : aucun oublié avec une cote de 30 ou moins, ou cotes pas encore publiées.",
+                    STYLES[8]: "👨‍🍳 Pas de recette ici : il faut au moins 10 partants, un solide et un oublié (et un pari à 3 chevaux ou plus)."}.get(
                        style, "Pas de ticket possible avec ce style pour cette course."))
         return
     phrases = {
@@ -1203,6 +1225,7 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         STYLES[5]: "Les chevaux sûrs + les oubliés aux plus petites cotes."
                    + (note_gaby(course, partants, sim) if style == STYLES[5] and not archive else ""),
         STYLES[6]: "Le sport seul : forme, distance, terrain, historique. Sans les cotes.",
+        STYLES[8]: "Trio : 1 solide + 1 à discuter + l'oublié. Quarté : 2 + 1 + 1. Quinté : 2 + 2 + 1. Un seul ticket par course.",
         STYLES[7]: "Tes méthodes votent, voici la réponse. (6/6) = choisi par 6 méthodes sur 6.",
     }
     st.caption(phrases[style] + ("" if style == STYLES[0] else " Entourés en jaune : absents du ticket 👍 Logique."))
@@ -1211,7 +1234,7 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         niveau = niveau_course(sim)
         if niveau:
             st.markdown(niveau)
-    if style == STYLES[7]:
+    if style in (STYLES[7], STYLES[8]):
         try:
             fiche = archive.get("deduction", "") if archive else fiche_deduction(course, partants, sim)
         except Exception:  # noqa: BLE001
@@ -1320,7 +1343,7 @@ def pourquoi_style(course: dict, partants: list[dict], sim: pd.DataFrame, style:
         st.caption("Pour la vraie méthode de Gaby, colle la liste d'Equidia dans 🗳️ Consensus (« Gaby: 3 2 14 … »)." if devinee else
                    f"Les 3 plus petites cotes (30 au plus) des chevaux {origine}.")
         st.caption(f"Equidia au PMU : {recu['etat']}.")
-    elif style == STYLES[7]:
+    elif style in (STYLES[7], STYLES[8]):
         d = deduction(course, partants, sim)
         noms = {int(float(p["num"])): p.get("nom") for p in partants if p.get("num") is not None}
         st.dataframe(pd.DataFrame([{"N°": n, "Cheval": noms.get(n), "Voix": f"{d['votes'][n]}/{d['total']}",
@@ -1593,6 +1616,22 @@ def remonter_en_haut():
         </script>""", height=0)
 
 
+# Les « ⏱ 19 min » de la liste avancent tout seuls, sans recharger la page.
+COMPTEUR_LISTE = """<script>
+ const vus=new WeakMap();
+ function maj(){
+  try{window.parent.document.querySelectorAll('.ck-lc-t .cd').forEach(e=>{
+   const t=e.firstChild; if(!t||t.nodeType!==3) return;
+   let v=vus.get(e);
+   if(!v||v.ecrit!==t.nodeValue){const m=/(\\d+) min/.exec(t.nodeValue); if(!m) return; v={fin:Date.now()+(+m[1]+.5)*60000};}
+   const r=Math.floor((v.fin-Date.now())/60000);
+   v.ecrit=r>=0?'⏱ '+r+' min':'🔴 Départ'; if(t.nodeValue!==v.ecrit) t.nodeValue=v.ecrit; vus.set(e,v);
+  });}catch(x){}
+ }
+ maj();setInterval(maj,5000);
+</script>"""
+
+
 def carte_liste(c: dict, jour: dt.date, id_suivante: str | None) -> str:
     """Une course dans la liste, façon PMU : R/C, hippodrome, prix, discipline · distance · partants, heure."""
     cid = id_course(c)
@@ -1783,6 +1822,7 @@ def onglet_courses_du_jour():
                 f'<small>{len(a_venir)} à venir · {len(finies)} terminée(s)</small></div>', unsafe_allow_html=True)
     for c in a_venir:
         bloc_carte_cliquable(c, jour, id_suivante)
+    components.html(COMPTEUR_LISTE, height=0)
     if finies:
         with st.expander(f"✓ Courses terminées ({len(finies)}) — clique pour voir"):
             for c in finies:
@@ -2383,7 +2423,7 @@ def bloc_consensus(course, partants):
         "2. Ouvre un site qui regroupe les journaux : **Fréquence Turf**, **Turfoo** ou **Canalturf**.\n"
         "3. Recopie les numéros de chaque journal, **une ligne par journal** : `Nom : numéros dans l'ordre` "
         "(ex. `Equidia : 7 5 6 3 15 1 11 8`).\n"
-        "4. Colle tout dans la case ci-dessous et clique sur **🗳️ Calculer le consensus**.\n\n"
+        "4. Colle tout dans la case ci-dessous : le calcul se fait tout seul.\n\n"
         "Les numéros cités le plus souvent passent devant, puis l'appli les croise avec l'avis de l'**IA Kamusona**.")
     cle_cons = cle_pronos(course)
     texte = st.text_area("Pronostics (une ligne par journal)", height=170, key=cle_cons,
@@ -2396,12 +2436,13 @@ def bloc_consensus(course, partants):
         st.button(f"📥 Remplir avec la presse du PMU ({len(presse['avis'])})", key="cons_pmu",
                   on_click=remplir_pronos, args=(cle_cons, presse))
     # des boutons, pas un curseur : le doigt ne peut plus le bouger en faisant défiler la page
-    choix_poids = st.radio("Poids de l'avis de l'IA Kamusona", [100, 80, 60, 40, 20, 0], horizontal=True, key="cons_poids",
-                           format_func=lambda v: {100: "100 · IA seule", 0: "0 · presse seule"}.get(v, str(v)),
-                           help="100 = l'IA seule choisit les chevaux de tête · plus bas = la presse compte plus")
+    if st.session_state.get("cons_poids", 100) not in (100, 50, 0):       # ancien réglage (80, 60, 40, 20)
+        st.session_state["cons_poids"] = 50
+    choix_poids = st.radio("Qui choisit les chevaux de tête ?", [100, 50, 0], horizontal=True, key="cons_poids",
+                           format_func={100: "🤖 IA", 50: "⚖️ Mélange", 0: "📰 Presse"}.get,
+                           help="Se calcule tout seul. Garde le même réglage pour comparer tes courses entre elles.")
     st.session_state["cons_poids_garde"] = choix_poids
     poids_moteur = choix_poids / 100
-    st.button("🗳️ Calculer le consensus", key="cons_go")
     if not texte.strip():
         st.caption("Astuce : plus tu colles de sources différentes (au moins 4), plus le consensus est fiable.")
         return
@@ -2720,7 +2761,7 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
         return
     tickets = {}
     graine = st.session_state.get(f"graine_R{course.get('reunion')}C{course.get('course')}", 1)
-    for style in STYLES:                                 # les 8 boutons, exactement comme à l'écran
+    for style in STYLES:                                 # tous les boutons, exactement comme à l'écran
         for version in {STYLES[4]: ("strict", "mixte"), STYLES[7]: ("strict", "oublie")}.get(style, ("strict",)):
             try:
                 for pari, nums in tickets_par_style(course, partants, sim, style, graine, version).items():
@@ -2850,7 +2891,7 @@ def page_strategie():
         ("🗳️ 6. Le consensus de la presse",
          "Tu colles les pronostics des journaux (une ligne par journal). Pour chaque journal : "
          "1er cité = **8 points**, 2e = 7… 8e = 1 point. On additionne sur toutes les sources.\n\n"
-         "Ce classement est ensuite **croisé avec l'IA Kamusona** selon le réglage « Poids de l'avis de l'IA ». "
+         "Ce classement est ensuite **croisé avec l'IA Kamusona** selon le réglage IA · Mélange · Presse. "
          "Une même source collée deux fois n'est comptée qu'une fois, et les non-partants sont retirés.\n\n"
          "**🔎 Radar et 👴 méthode Gaby** : le radar cherche les chevaux **oubliés par la presse** (hors de son "
          "top 8) qui ont un signe fort. La **méthode Gaby**, celle du grand frère Gaby Tshik, part de la liste "
@@ -3082,7 +3123,7 @@ with st.expander("ℹ️ Comment le score est calculé"):
         "- **Cote** : comptée **une seule fois**, dans la simulation (réglage « Poids de l'avis des parieurs »), "
         "jamais dans la note technique.\n"
         "- **Consensus** : 1er cité = 8 points, 2e = 7… 8e = 1 point, additionnés sur toutes les sources, "
-        "puis mélangés avec le moteur selon le curseur.\n\n"
+        "puis mélangés avec le moteur selon le réglage IA · Mélange · Presse.\n\n"
         "**Simulation** : la note devient une chance de victoire, mélangée avec la cote selon le réglage "
         "« Poids de l'avis des parieurs ». La course est ensuite rejouée 10 000 fois ; un cheval peut être "
         "éliminé selon son **risque de faute** (D, A, T dans sa musique). On obtient ses chances de gagner, "
