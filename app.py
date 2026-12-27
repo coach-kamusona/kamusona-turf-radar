@@ -917,6 +917,8 @@ def chevaux_gaby(course: dict, partants: list[dict], sim: pd.DataFrame):
 
 def nom_archive(style: str, version: str = "strict") -> str:
     """Nom du bouton dans les 📌 et le bilan."""
+    if style == STYLES[7]:
+        return "Déduction oublié" if version == "oublie" else "Déduction"
     return NOMS_STYLE[style] + (f" {version}" if style == STYLES[4] else "")
 
 
@@ -943,8 +945,10 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
             return {}
         out = {}
         for _code, nom, k, _top, _ordre in jeux_course(course, len(sim)):
-            if d["oublie"] and k == 5:                   # l'oublié ne prend qu'une place, au Quinté seulement
-                nums = [n for n in d["ordre"] if n != d["oublie"]][:4] + [d["oublie"]]
+            if version == "oublie" and (not d["oublie"] or k not in (3, 4)):
+                continue                                 # l'autre version : Trio, Tiercé, Quarté, Super 4, Multi
+            if d["oublie"] and (k == 5 or version == "oublie"):      # l'oublié prend une seule place, la dernière
+                nums = [n for n in d["ordre"] if n != d["oublie"]][:k - 1] + [d["oublie"]]
             else:
                 nums = d["ordre"][:k]
             if len(nums) == k:
@@ -1130,7 +1134,9 @@ def fiche_deduction(course: dict, partants: list[dict], sim: pd.DataFrame) -> st
     if d["discuter"]:
         lignes.append(f"🤔 À discuter : {voix(d['discuter'])}")
     if d["oublie"]:
-        lignes.append(f"👴 L'oublié à glisser : **{d['oublie']}** ({d['par']})")
+        glisser = any(j[2] >= 3 for j in jeux_course(course, len(sim)))
+        lignes.append(f"👴 L'oublié à glisser : **{d['oublie']}** ({d['par']})" if glisser
+                      else f"👴 À surveiller : **{d['oublie']}** ({d['par']}), hors ticket")
     niveau = niveau_course(sim)
     if not d["solides"]:
         lignes.append("⚠️ **Tes méthodes ne sont pas d'accord : mieux vaut passer.**")
@@ -1141,6 +1147,17 @@ def fiche_deduction(course: dict, partants: list[dict], sim: pd.DataFrame) -> st
     elif "Course sûre" in niveau:
         lignes.append("🛡️ **Course sûre** : au moins 3 chevaux réguliers. Jamais gagnée d'avance.")
     return "\n\n".join(lignes)
+
+
+def ligne_version_oubliee(tickets: dict[str, list[int]]) -> str:
+    """👴 Les mêmes paris avec l'oublié en dernière place. Mêmes chevaux : une seule mention."""
+    groupes = {}
+    for nom, nums in tickets.items():
+        groupes.setdefault(tuple(nums), []).append(nom)
+    if not groupes:
+        return ""
+    return ("👴 **La version avec l'oublié** — à la place, pas en plus :\n\n"
+            + "\n".join(f"- {' / '.join(noms)} : **{' · '.join(map(str, nums))}**" for nums, noms in groupes.items()))
 
 
 def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
@@ -1211,6 +1228,14 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
             st.markdown(ligne_oublies(gaby, par, est_petite(len(sim))))
     cartes = cartes_tickets(tickets, logique, est_petite(len(sim)))
     st.markdown(f'<div class="ck-tickets">{"".join(cartes[:3])}</div>', unsafe_allow_html=True)
+    if style == STYLES[7]:
+        try:
+            autres = (tickets_figes(archive, "Déduction oublié") if archive
+                      else tickets_par_style(course, partants, sim, style, graine, "oublie"))
+        except Exception:  # noqa: BLE001
+            autres = {}
+        if autres:
+            st.markdown(ligne_version_oubliee(autres))
     if style == STYLES[3] and not archive:
         def nouveau():
             st.session_state[f"graine_{cle}"] = st.session_state.get(f"graine_{cle}", 1) + 1
@@ -2696,7 +2721,7 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
     tickets = {}
     graine = st.session_state.get(f"graine_R{course.get('reunion')}C{course.get('course')}", 1)
     for style in STYLES:                                 # les 8 boutons, exactement comme à l'écran
-        for version in (("strict", "mixte") if style == STYLES[4] else ("strict",)):
+        for version in {STYLES[4]: ("strict", "mixte"), STYLES[7]: ("strict", "oublie")}.get(style, ("strict",)):
             try:
                 for pari, nums in tickets_par_style(course, partants, sim, style, graine, version).items():
                     nom = nom_archive(style, version)

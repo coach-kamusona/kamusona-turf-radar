@@ -36,7 +36,9 @@ GAMES = (
 )
 SPECS={g[1]:g for g in GAMES}
 FAMILIES=("Performance","Logique","Équilibré","Surprises","Hasard","Pair/Impair strict","Pair/Impair mixte","Gaby","Gaby auto",
-          "Déduction","Hidden Horse","Family strict","Family mixte","Mix Performance")
+          "Déduction","Déduction oublié","Hidden Horse","Family strict","Family mixte","Mix Performance")
+
+OCCASIONNELLES={"Gaby","Gaby auto","Déduction","Déduction oublié"}
 
 def profile(discipline):
     s=norm(discipline)
@@ -242,9 +244,13 @@ def comparable_summary(records):
     out=[]
     for game,methods in by_game.items():
         if len(methods)<2: continue
-        common=set.intersection(*(set(data) for data in methods.values()))
+        # Méthodes absentes de certaines courses (Gaby OU Gaby auto…) : comptées à part, sans vider le tableau.
+        core={m:d for m,d in methods.items() if m not in OCCASIONNELLES} or methods
+        common=set.intersection(*(set(data) for data in core.values()))
         if not common: continue
         for method,data in methods.items():
-            out.append({"Jeu":game,"Moteur":method,"Courses communes":len(common),
-                        "Objectifs complets (%)":round(100*sum(data[c] for c in common)/len(common),1)})
+            races=common & set(data)
+            if not races: continue
+            out.append({"Jeu":game,"Moteur":method,"Courses communes":len(races),
+                        "Objectifs complets (%)":round(100*sum(data[c] for c in races)/len(races),1)})
     return sorted(out,key=lambda r:(r["Jeu"],r["Moteur"]))
