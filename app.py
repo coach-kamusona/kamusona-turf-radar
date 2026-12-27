@@ -1013,6 +1013,25 @@ def note_gaby(course: dict, partants: list[dict], sim: pd.DataFrame) -> str:
     return " **✅ Ta liste collée est utilisée.**"
 
 
+def niveau_course(sim: pd.DataFrame) -> str:
+    """🛡️ Combien de chevaux réguliers (45 % ou plus d'être dans les 3, moins de 25 % de risque de faute) ?
+
+    Rien n'est dit à moins de 8 partants (tout le monde a une grosse chance) ni quand les cotes manquent.
+    Simple information : aucun ticket n'est changé.
+    """
+    if len(sim) < 8 or "cote" not in sim or pd.to_numeric(sim["cote"], errors="coerce").notna().mean() < 0.8:
+        return ""
+    surs = sim[(sim["p_top3"] >= 0.45) & (sim["risque_faute"] < 0.25)].sort_values("p_top3", ascending=False)
+    nums = [int(n) for n in surs["num"]]
+    liste = " · ".join(map(str, nums))
+    if len(nums) >= 3:
+        return f"🛡️ **Course sûre** : {len(nums)} chevaux réguliers ({liste})."
+    if nums:
+        return (f"🟡 **Course moyenne** : {'2 chevaux réguliers' if len(nums) == 2 else '1 seul cheval régulier'} "
+                f"({liste}). Le reste est ouvert.")
+    return "⚠️ **Course floue** : aucun cheval vraiment régulier. Mieux vaut passer."
+
+
 def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
     """🎟️ Mon ticket : 7 boutons, la même présentation pour tous (3 cartes, autres jeux, pourquoi)."""
     cle = f"R{course.get('reunion')}C{course.get('course')}"
@@ -1054,6 +1073,11 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         STYLES[6]: "Le sport seul : forme, distance, terrain, historique. Sans les cotes.",
     }
     st.caption(phrases[style] + ("" if style == STYLES[0] else " Entourés en jaune : absents du ticket 👍 Logique."))
+    if style == STYLES[0] and not archive and (mode_demo or course.get("reunion") == "P"
+                                               or analyse_avant_depart(course, jour, partants)):
+        niveau = niveau_course(sim)
+        if niveau:
+            st.markdown(niveau)
     cartes = cartes_tickets(tickets, logique, est_petite(len(sim)))
     st.markdown(f'<div class="ck-tickets">{"".join(cartes[:3])}</div>', unsafe_allow_html=True)
     if style == STYLES[3] and not archive:
