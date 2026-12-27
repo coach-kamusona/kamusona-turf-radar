@@ -921,6 +921,8 @@ def nom_archive(style: str, version: str = "strict") -> str:
     """Nom du bouton dans les 📌 et le bilan."""
     if style == STYLES[7]:
         return "Déduction oublié" if version == "oublie" else "Déduction"
+    if style == STYLES[8]:
+        return "Recette petite" if version == "petite" else "Recette"
     return NOMS_STYLE[style] + (f" {version}" if style == STYLES[4] else "")
 
 
@@ -941,7 +943,13 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
         debut = "Performance · "
         return {k[len(debut):]: list(v) for k, v in analyser_performance(course, partants)["tickets"].items()
                 if k.startswith(debut)}
+    if style == STYLES[8] and version == "petite":       # 5 à 9 partants : les plus forts, dans l'ordre
+        ordre = ordre_par(sim, "p_gagne")
+        return ({nom: ordre[:k] for _c, nom, k, _t, _o in jeux_course(course, len(sim))
+                 if nom in ("Couplé gagnant", "Couplé placé", "Trio", "Super 4")} if 5 <= len(sim) < 10 else {})
     if style == STYLES[8]:
+        if len(sim) < 10:
+            return {}
         d = deduction(course, partants, sim)
         return {nom: nums for _c, nom, k, _t, _o in jeux_course(course, len(sim)) if (nums := cuisiner(d, k))}
     if style == STYLES[7]:
@@ -1046,6 +1054,26 @@ def cuisiner(d: dict, k: int) -> list[int]:
     pris = solides + [n for n in d["discuter"] if n != d["oublie"]][:nb_d]
     pris += [n for n in d["ordre"] if n not in pris and n != d["oublie"]][:k - 1 - len(pris)]
     return pris + [d["oublie"]]
+
+
+def texte_recette(course: dict, partants: list[dict], sim: pd.DataFrame) -> str:
+    """👨‍🍳 Petite course : les tickets dans l'ordre où cliquer. Sinon, pourquoi il n'y a pas de recette."""
+    n = len(sim)
+    if n < 5:
+        return f"👨‍🍳 Pas de recette : {n} partants, il en faut au moins 5."
+    if n < 10:
+        o = ordre_par(sim, "p_gagne")
+        suite = lambda nums: " · ".join(map(str, nums))
+        return ("**Petite course : 3 forts + 1 à choisir.** Clique les chevaux **dans cet ordre** :\n\n"
+                f"- Jumelé / Couplé : **{suite(o[:2])}**\n- Trio : **{suite(o[:3])}**\n"
+                f"- ZE4 / Super 4 n°1 : **{suite(o[:4])}**\n- ZE4 / Super 4 n°2 : **{suite(o[:3] + o[4:5])}**\n\n"
+                "Sur ZEturf, cercle jaune = ordre exact. Les 4 lignes sont des idées : choisis, ne joue pas tout.")
+    if not any(j[2] in RECETTE for j in jeux_course(course, n)):
+        return "👨‍🍳 Pas de recette : aucun pari à 3 chevaux ou plus sur cette course."
+    d = deduction(course, partants, sim)
+    if not d or not d["solides"]:
+        return "👨‍🍳 Pas de recette : aucun cheval solide, tes méthodes ne sont pas d'accord. Mieux vaut passer."
+    return "" if d["oublie"] else "👨‍🍳 Pas de recette : ni Gaby ni le Radar n'ont trouvé d'oublié ici."
 
 
 def archive_figee(course: dict, partants: list[dict]) -> dict | None:
@@ -1195,8 +1223,16 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
     if style == STYLES[4]:            # les deux versions du grand frère
         choix = st.radio("Version du grand frère", ["🅰️ Strict", "🅱️ Mixte"], horizontal=True, key=f"fam_{cle}")
         version = "mixte" if "Mixte" in choix else "strict"
+    if style == STYLES[8] and len(sim) < 10:
+        version = "petite"
     graine = st.session_state.setdefault(f"graine_{cle}", 1)
     archive = archive_figee(course, partants)
+    recette = ""
+    if style == STYLES[8]:
+        try:
+            recette = archive.get("recette", "") if archive else texte_recette(course, partants, sim)
+        except Exception:  # noqa: BLE001
+            recette = ""
     if archive:
         st.caption(f"📌 Ticket figé à {archive['heure_capture']}, avant le départ.")
         tickets, logique = tickets_figes(archive, nom_archive(style, version)), tickets_figes(archive, "Logique")
@@ -1208,6 +1244,10 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
             logique = tickets_par_style(course, partants, sim, STYLES[0])
         except Exception:  # noqa: BLE001 — ne jamais bloquer la page
             tickets, logique = {}, {}
+    if recette and (version == "petite" or not tickets):
+        st.markdown(recette)
+        if not tickets:
+            return
     if not tickets:
         st.caption("Ce bouton n'avait pas de ticket gardé avant le départ." if archive else
                    {STYLES[2]: "Aucun cheval caché repéré pour cette course (pas d'outsider avec un signe fort).",
@@ -1225,7 +1265,8 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         STYLES[5]: "Les chevaux sûrs + les oubliés aux plus petites cotes."
                    + (note_gaby(course, partants, sim) if style == STYLES[5] and not archive else ""),
         STYLES[6]: "Le sport seul : forme, distance, terrain, historique. Sans les cotes.",
-        STYLES[8]: "Trio : 1 solide + 1 à discuter + l'oublié. Quarté : 2 + 1 + 1. Quinté : 2 + 2 + 1. Un seul ticket par course.",
+        STYLES[8]: ("Les paris du PMU sur cette course." if version == "petite" else
+                    "Trio : 1 solide + 1 à discuter + l'oublié. Quarté : 2 + 1 + 1. Quinté : 2 + 2 + 1. Un seul ticket par course."),
         STYLES[7]: "Tes méthodes votent, voici la réponse. (6/6) = choisi par 6 méthodes sur 6.",
     }
     st.caption(phrases[style] + ("" if style == STYLES[0] else " Entourés en jaune : absents du ticket 👍 Logique."))
@@ -1234,7 +1275,7 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
         niveau = niveau_course(sim)
         if niveau:
             st.markdown(niveau)
-    if style in (STYLES[7], STYLES[8]):
+    if style in (STYLES[7], STYLES[8]) and version != "petite":
         try:
             fiche = archive.get("deduction", "") if archive else fiche_deduction(course, partants, sim)
         except Exception:  # noqa: BLE001
@@ -2762,7 +2803,8 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
     tickets = {}
     graine = st.session_state.get(f"graine_R{course.get('reunion')}C{course.get('course')}", 1)
     for style in STYLES:                                 # tous les boutons, exactement comme à l'écran
-        for version in {STYLES[4]: ("strict", "mixte"), STYLES[7]: ("strict", "oublie")}.get(style, ("strict",)):
+        for version in {STYLES[4]: ("strict", "mixte"), STYLES[7]: ("strict", "oublie"),
+                        STYLES[8]: ("strict", "petite")}.get(style, ("strict",)):
             try:
                 for pari, nums in tickets_par_style(course, partants, sim, style, graine, version).items():
                     nom = nom_archive(style, version)
@@ -2790,6 +2832,10 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
         texte_deduction = fiche_deduction(course, partants, sim)
     except Exception:  # noqa: BLE001
         texte_deduction = ""
+    try:
+        recette = texte_recette(course, partants, sim)
+    except Exception:  # noqa: BLE001
+        recette = ""
     gaby_ref = ""
     try:
         gaby, gaby_ref = oublies_gaby(course, partants, sim)
@@ -2806,7 +2852,7 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
         "heure_capture": maintenant.strftime("%H:%M"), "horodatage": maintenant.isoformat(timespec="seconds"),
         "avant_depart": bool(depart and maintenant < depart),
         "tickets": {k:v for k,v in tickets.items() if v}, "gaby_ref": gaby_ref,
-        "deduction": texte_deduction,
+        "deduction": texte_deduction, "recette": recette,
     }
     garder_archive(cle, archives[cle])
     st.session_state["archive_identites"][cle]=ident

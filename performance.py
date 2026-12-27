@@ -36,9 +36,9 @@ GAMES = (
 )
 SPECS={g[1]:g for g in GAMES}
 FAMILIES=("Performance","Logique","Équilibré","Surprises","Hasard","Pair/Impair strict","Pair/Impair mixte","Gaby","Gaby auto",
-          "Déduction","Déduction oublié","Recette","Hidden Horse","Family strict","Family mixte","Mix Performance")
+          "Déduction","Déduction oublié","Recette","Recette petite","Hidden Horse","Family strict","Family mixte","Mix Performance")
 
-OCCASIONNELLES={"Gaby","Gaby auto","Déduction","Déduction oublié","Recette"}
+OCCASIONNELLES={"Gaby","Gaby auto","Déduction","Déduction oublié","Recette","Recette petite"}
 
 def profile(discipline):
     s=norm(discipline)
