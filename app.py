@@ -819,12 +819,12 @@ def conseil_petite_course(course: dict, sim: pd.DataFrame):
 
 
 STYLES = ["👍 Logique", "⚖️ Équilibré", "😲 Surprises", "🎲 Hasard pondéré", "👪 Pair / Impair", "👴 Gaby", "🏇 Performance",
-          "🧭 Déduction", "👨‍🍳 Recette du Coach"]
-STYLES_DEVANT = [STYLES[7], STYLES[8], STYLES[0], STYLES[6], STYLES[4], STYLES[5], STYLES[2]]      # toujours visibles
+          "🧭 Déduction", "👨‍🍳 Recette du Coach", "🟠 ZE4"]
+STYLES_DEVANT = [STYLES[7], STYLES[8], STYLES[9], STYLES[0], STYLES[6], STYLES[4], STYLES[5], STYLES[2]]      # toujours visibles
 STYLES_PLUS = [STYLES[1], STYLES[3]]                   # derrière « ➕ Autres styles »
 AUTRES_STYLES = "➕ Autres styles"
 NOMS_STYLE = {STYLES[0]: "Logique", STYLES[1]: "Équilibré", STYLES[2]: "Surprises", STYLES[3]: "Hasard",
-              STYLES[4]: "Pair/Impair", STYLES[5]: "Gaby", STYLES[6]: "Performance", STYLES[7]: "Déduction", STYLES[8]: "Recette"}
+              STYLES[4]: "Pair/Impair", STYLES[5]: "Gaby", STYLES[6]: "Performance", STYLES[7]: "Déduction", STYLES[8]: "Recette", STYLES[9]: "ZE4"}
 # 👨‍🍳 taille du ticket : (solides, à discuter), puis l'oublié en dernier
 RECETTE = {3: (1, 1), 4: (2, 1), 5: (2, 2)}
 VOTANTS = [STYLES[0], STYLES[6], STYLES[2], STYLES[5], STYLES[1], STYLES[4]]      # tous sauf le 🎲 Hasard
@@ -943,6 +943,9 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
         debut = "Performance · "
         return {k[len(debut):]: list(v) for k, v in analyser_performance(course, partants)["tickets"].items()
                 if k.startswith(debut)}
+    if style == STYLES[9]:                               # ZEturf : ordre exact de 5 à 9 partants, sans ordre ensuite
+        nums = ze4_actuel(course, sim)
+        return {"Super 4" if len(sim) < 10 else "Multi en 4": nums} if nums else {}
     if style == STYLES[8] and version == "petite":       # 5 à 9 partants : les plus forts, dans l'ordre
         ordre = ordre_par(sim, "p_gagne")
         return ({nom: ordre[:k] for _c, nom, k, _t, _o in jeux_course(course, len(sim))
@@ -998,6 +1001,65 @@ def tickets_par_style(course: dict, partants: list[dict], sim: pd.DataFrame, sty
         if len(nums) == k and len(set(nums)) == k:
             out[nom] = nums
     return out
+
+
+def cle_ze4(course: dict) -> str:
+    return f"ze4_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}"
+
+
+def ze4_classement(sim: pd.DataFrame) -> list[int]:
+    return ordre_par(sim, "p_gagne" if len(sim) < 10 else "p_top4")
+
+
+def ze4_actuel(course: dict, sim: pd.DataFrame) -> list[int]:
+    """🟠 Les 4 chevaux du ZE4 : ceux du Coach s'il les a changés, sinon les 4 plus forts."""
+    if len(sim) < 5:
+        return []
+    ordre = ze4_classement(sim)
+    choix = st.session_state.get(cle_ze4(course)) or []
+    return list(choix) if len(choix) == 4 and set(choix) <= set(ordre) else ordre[:4]
+
+
+def ze4_avancer(cle: str, nums: list[int], i: int):
+    """Le cheval touché gagne une place ; le 1er repart à la fin."""
+    nums = list(nums)
+    if i == 0:
+        nums = nums[1:] + nums[:1]
+    else:
+        nums[i - 1], nums[i] = nums[i], nums[i - 1]
+    st.session_state[cle] = nums
+
+
+def ze4_changer_dernier(cle: str, nums: list[int], ordre: list[int]):
+    """Remplace le 4e par le cheval suivant du classement (et revient au début à la fin de la liste)."""
+    libres = [n for n in ordre if n not in nums[:3]]
+    st.session_state[cle] = nums[:3] + [libres[(libres.index(nums[3]) + 1) % len(libres)]]
+
+
+def zone_ze4(course: dict, sim: pd.DataFrame, archive: dict | None):
+    """🟠 ZE4 de ZEturf : une carte, et des boutons pour changer les places."""
+    n, cle = len(sim), cle_ze4(course)
+    nums = next(iter(tickets_figes(archive, "ZE4").values()), []) if archive else ze4_actuel(course, sim)
+    if not nums:
+        st.caption("Ce bouton n'avait pas de ticket gardé avant le départ." if archive else
+                   f"🟠 Pas de ZE4 : {n} partants, il en faut au moins 5.")
+        return
+    regle = "🟡 cercle jaune : ordre exact" if n < 10 else "sans cercle : peu importe l'ordre"
+    pastilles = "".join(f'<span class="ck-num">{x}</span>' for x in nums)
+    st.markdown(f'<div class="ck-tickets"><div class="ck-ticket" style="background:#D2641E"><div class="n">ZE4</div>'
+                f'<div class="e">0,50 € · {regle}</div>{pastilles}</div></div>', unsafe_allow_html=True)
+    if archive:
+        return
+    st.markdown("**Touche un cheval : il avance d'une place.**")
+    with st.container(horizontal=True):
+        for i, x in enumerate(nums):
+            st.button(f"{('1er', '2e', '3e', '4e')[i]} : {x}", key=f"{cle}_p{i}", on_click=ze4_avancer, args=(cle, nums, i))
+    with st.container(horizontal=True):
+        st.button("🔁 Changer le 4e cheval", key=f"{cle}_autre", on_click=ze4_changer_dernier,
+                  args=(cle, nums, ze4_classement(sim)))
+        st.button("↩️ Remettre au départ", key=f"{cle}_zero", on_click=st.session_state.pop, args=(cle, None))
+    st.caption("Départ : les 4 plus forts selon l'appli. Clique-les sur ZEturf dans cet ordre. "
+               "Regarde sur ZEturf si le ZE4 est proposé, et s'il a le cercle jaune : c'est lui qui décide.")
 
 
 def deduction(course: dict, partants: list[dict], sim: pd.DataFrame) -> dict:
@@ -1244,6 +1306,9 @@ def ticket_styles(course: dict, partants: list[dict], sim: pd.DataFrame):
             logique = tickets_par_style(course, partants, sim, STYLES[0])
         except Exception:  # noqa: BLE001 — ne jamais bloquer la page
             tickets, logique = {}, {}
+    if style == STYLES[9]:
+        zone_ze4(course, sim, archive)
+        return
     if recette and (version == "petite" or not tickets):
         st.markdown(recette)
         if not tickets:
@@ -2795,7 +2860,7 @@ def archiver_pronostics(course: dict, partants: list[dict], sim: pd.DataFrame):
            st.session_state.get(f"cons_texte_{jour:%Y%m%d}_R{course.get('reunion')}C{course.get('course')}", ""),
            st.session_state.get("cons_poids",100),
            st.session_state.get(f"graine_R{course.get('reunion')}C{course.get('course')}",1),
-           str(pronos_pmu(course, partants)["equidia"]))
+           str(pronos_pmu(course, partants)["equidia"]), tuple(st.session_state.get(cle_ze4(course)) or ()))
     previous=st.session_state.setdefault("archive_identites",{}).get(cle)
     if cle in archives and not pending and (previous is None or previous==ident):
         st.caption(f"📌 Capture avant départ : {archives[cle]['heure_capture']} · export CSV disponible.")
