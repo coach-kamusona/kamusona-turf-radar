@@ -395,21 +395,6 @@ PROCHAINS_HTML = """
   });
  }
  maj();setInterval(maj,1000);
- const bq=document.getElementById('bq'), AVANT=__AVANT__*60000;
- let ctx=null, arme=false, f1=false, f2=false;
- function bip(n){
-  try{ if(ctx){const t=ctx.currentTime;for(let i=0;i<n;i++){const o=ctx.createOscillator(),g=ctx.createGain();
-   o.type='sine';o.frequency.value=i%2?660:880;o.connect(g);g.connect(ctx.destination);const d=t+i*0.35;
-   g.gain.setValueAtTime(0.0001,d);g.gain.exponentialRampToValueAtTime(0.5,d+0.02);
-   g.gain.exponentialRampToValueAtTime(0.0001,d+0.3);o.start(d);o.stop(d+0.32);}}}catch(e){}
-  try{ if(navigator.vibrate) navigator.vibrate([300,150,300,150,300]); }catch(e){}
- }
- if(bq){
-  bq.onclick=()=>{try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume();}catch(e){}
-   arme=!arme; bq.textContent=arme?'✅ Activée':'🔔 Alerte'; if(arme) bip(2);};
-  setInterval(()=>{ if(!arme||!q.dataset.iso) return; const r=new Date(q.dataset.iso).getTime()-Date.now();
-   if(!f1&&AVANT>0&&r<=AVANT&&r>0){f1=true;bip(4);} if(!f2&&r<=0&&r>-60000){f2=true;bip(6);} },1000);
- }
 </script>
 """
 
@@ -2580,7 +2565,9 @@ def bloc_consensus(course, partants):
         st.caption(f"Chevaux chargés pour {course['hippodrome']} R{course['reunion']}C{course['course']} : "
                    f"{len(partants) - len(np_nums)} partants"
                    + (f" + {len(np_nums)} non-partant(s)" if np_nums else "") + f" ({noms}…)")
-        if absents or (course.get("partants") and len(partants) != course["partants"]):
+        # course["partants"] compte tantôt les déclarés (PMU), tantôt les seuls partants (page ZEturf collée)
+        if absents or (course.get("partants")
+                       and course["partants"] not in (len(partants), len(partants) - len(np_nums))):
             st.error("⚠️ Les chevaux chargés ne correspondent pas aux pronostics "
                      f"(numéros absents : {', '.join(map(str, absents)) or '—'}). "
                      "Vérifie la course choisie, clique sur 🔄 Actualiser les données, puis recalcule. "

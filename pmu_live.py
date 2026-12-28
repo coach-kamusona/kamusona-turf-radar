@@ -121,7 +121,7 @@ def length_gap(obj):
 
 def beaten_length(race,rank):
     if rank==1:return 0.
-    ranked={int(p["place"]["place"]):p for p in race.get("participants",[]) if isinstance(p.get("place",{}).get("place"),int) and p["place"]["place"]>0}
+    ranked={int(p["place"]["place"]):p for p in race.get("participants",[]) if isinstance((p.get("place") or {}).get("place"),int) and p["place"]["place"]>0}
     total=0.
     for i in range(2,rank+1):
         gap=length_gap(ranked.get(i,{}).get("distanceAvecPrecedent"))

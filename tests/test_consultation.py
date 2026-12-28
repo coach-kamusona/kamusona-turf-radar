@@ -279,7 +279,7 @@ def _partir(monkeypatch, at):
 def test_sept_boutons_meme_presentation(monkeypatch):
     at = ouvrir(monkeypatch, False)
     next(t for t in at.text_area if t.label.startswith("Pronostics")).set_value(GABY).run()
-    assert next(x for x in at.radio if x.label == "Style").options == ["🧭 Déduction"] + STYLES7[:4] + ["➕ Autres styles"]
+    assert next(x for x in at.radio if x.label == "Style").options == ["🧭 Déduction", "👨‍🍳 Recette du Coach", "🟠 ZE4", "👍 Logique", "🏇 Performance", "👪 Pair / Impair", "👴 Gaby", "😲 Surprises", "➕ Autres styles"]
     styles = ["🧭 Déduction"] + STYLES7
     for s in styles:
         _style(at, s)
@@ -343,18 +343,18 @@ def _zone(at):
 def test_liste_collee_reste(monkeypatch):
     at = ouvrir(monkeypatch, False)
     _zone(at).set_value(GABY).run()
-    poids = next(x for x in at.radio if x.label.startswith("Poids de l'avis"))
+    poids = next(x for x in at.radio if x.label.startswith("Qui choisit"))
     assert poids.value == 100 and not any(s.key == "cons_poids" for s in at.slider)
-    for v in (0, 40, 100):
-        next(x for x in at.radio if x.label.startswith("Poids de l'avis")).set_value(v).run()
+    for v in (0, 50, 100):
+        next(x for x in at.radio if x.label.startswith("Qui choisit")).set_value(v).run()
         assert not at.exception and _zone(at).value == GABY
         assert any("Sources lues" in m.value for m in at.markdown)      # le résultat reste aussi
-    next(x for x in at.radio if x.label.startswith("Poids de l'avis")).set_value(40).run()
+    next(x for x in at.radio if x.label.startswith("Qui choisit")).set_value(50).run()
     next(b for b in at.button if "Retour" in b.label).click().run()
     assert not any(t.label.startswith("Pronostics") for t in at.text_area)
     at.button(key="btn_quinte").click().run()
     assert not at.exception and _zone(at).value == GABY
-    assert next(x for x in at.radio if x.label.startswith("Poids de l'avis")).value == 40
+    assert next(x for x in at.radio if x.label.startswith("Qui choisit")).value == 50
     _style(at, "👴 Gaby")
     assert any("Ta liste collée est utilisée" in c.value for c in at.caption)
     # nouvelle session (autre téléphone, page rechargée)
@@ -440,5 +440,100 @@ def test_deduction_reponse_unique_et_figee(monkeypatch):
     assert tickets["Quinté+"][:min(4, len(solides))] == solides[:4]
     a = next(iter(at.session_state["archives"].values()))
     assert a["tickets"]["Déduction · Quinté+"] == tickets["Quinté+"]
+    autre = [m.value for m in at.markdown if "La version avec l'oublié" in m.value]
+    assert len(autre) == 1
+    for pari, k in (("Tiercé", 3), ("Quarté+", 4)):
+        t = a["tickets"][f"Déduction oublié · {pari}"]
+        assert len(set(t)) == k and t[-1] == oublie and t[:-1] == [n for n in tickets["Quinté+"] if n != oublie][:k - 1]
+        assert " · ".join(map(str, t)) in autre[0]
+    _style(at, "👨‍🍳 Recette du Coach")
+    recette = _nums(_cartes(at))
+    assert set(recette) <= {"Quinté+", "Quarté+", "Tiercé", "Trio", "Super 4", "Multi en 4"} and len(recette["Quinté+"]) == 5
+    assert all(t[-1] == oublie and len(set(t)) == len(t) and t[0] == solides[0] for t in recette.values())
+    assert a["tickets"]["Recette · Quinté+"] == recette["Quinté+"]
+    _style(at, "🧭 Déduction")
+    assert "Déduction oublié · Couplé placé" not in a["tickets"] and "Déduction oublié · Quinté+" not in a["tickets"]
     _partir(monkeypatch, at)
     assert [m.value for m in at.markdown if "Solides :" in m.value] == fiche and _nums(_cartes(at)) == tickets
+    assert [m.value for m in at.markdown if "La version avec l'oublié" in m.value] == autre
+
+
+def test_cuisiner():
+    import ast
+    src = open(APP, encoding="utf-8").read()
+    noeuds = [n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "cuisiner"
+              or isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "RECETTE"]
+    ns = {}
+    exec(compile(ast.Module(noeuds, []), "app", "exec"), ns)
+    f = ns["cuisiner"]
+    d = {"solides": [4, 9], "discuter": [10, 5, 6], "oublie": 6, "ordre": [4, 9, 10, 5, 6, 1, 2]}
+    assert (f(d, 3), f(d, 4), f(d, 5)) == ([4, 10, 6], [4, 9, 10, 6], [4, 9, 10, 5, 6])
+    assert f({**d, "discuter": [6]}, 3) == [4, 9, 6]                 # rien à discuter : le suivant dans les votes
+    assert f({**d, "solides": []}, 3) == [] == f({**d, "oublie": None}, 3) == f({}, 3) == f(d, 2)
+
+
+def test_recette_petite_course_et_message(monkeypatch):
+    import re
+    base = partants_demo()
+    monkeypatch.setitem(COURSE_DEMO, "paris", ["SIMPLE", "COUPLE", "TRIO", "SUPER_QUATRE"])
+    actifs = [p for p in base if not p.get("non_partant")]
+    monkeypatch.setitem(globals(), "partants_demo", lambda: [dict(p) for p in actifs[:6]])
+    at = ouvrir(monkeypatch, False)
+    _style(at, "👨‍🍳 Recette du Coach")
+    texte = [m.value for m in at.markdown if "3 forts + 1 à choisir" in m.value]
+    assert len(texte) == 1 and not any("Solides :" in m.value for m in at.markdown)
+    l = [[int(x) for x in re.findall(r"\d+", g)] for g in re.findall(r": \*\*([\d · ]+)\*\*", texte[0])]
+    assert [len(x) for x in l] == [2, 3, 4, 4] and l[0] == l[2][:2] and l[1] == l[2][:3] == l[3][:3] and l[2][3] != l[3][3]
+    a = next(iter(at.session_state["archives"].values()))
+    assert a["tickets"]["Recette petite · Trio"] == l[1] and not any(k.startswith("Recette · ") for k in a["tickets"])
+    cartes = _nums(_cartes(at))
+    assert cartes["Super 4"] == l[2]
+    _partir(monkeypatch, at)
+    assert [m.value for m in at.markdown if "3 forts + 1 à choisir" in m.value] == texte
+    fin = _nums(_cartes(at)[:1])                          # la zone Mon ticket seulement
+    assert fin == {k: cartes[k] for k in fin} and set(fin) == {"Couplé", "Trio", "Super 4"}
+    # 4 partants : on dit pourquoi
+    monkeypatch.setitem(globals(), "partants_demo", lambda: [dict(p) for p in actifs[:4]])
+    at = ouvrir(monkeypatch, False)
+    _style(at, "👨‍🍳 Recette du Coach")
+    assert any("4 partants, il en faut au moins 5" in m.value for m in at.markdown)
+
+
+def test_ze4_places_et_capture(monkeypatch):
+    def ze4(at):
+        import re
+        m = [m.value for m in at.markdown if '"n">ZE4<' in m.value]
+        assert len(m) == 1
+        return [int(x) for x in re.findall(r'ck-num">(\d+)<', m[0])], m[0]
+    base = [p for p in partants_demo() if not p.get("non_partant")]
+    monkeypatch.setitem(globals(), "partants_demo", lambda: [dict(p) for p in base[:7]])
+    at = ouvrir(monkeypatch, False)
+    _style(at, "🟠 ZE4")
+    (a, b, c, d), html = ze4(at)
+    assert "ordre exact" in html
+    clic = lambda debut: next(x for x in at.button if x.label.startswith(debut)).click().run()
+    clic("3e : "); assert ze4(at)[0] == [a, c, b, d]
+    clic("1er : "); assert ze4(at)[0] == [c, b, d, a]
+    vus = set()
+    for _ in range(4):
+        clic("🔁"); t = ze4(at)[0]; assert t[:3] == [c, b, d] and len(set(t)) == 4; vus.add(t[3])
+    assert len(vus) == 4 and t == [c, b, d, a]                       # les 4 autres chevaux, puis retour
+    clic("🔁"); choisi = ze4(at)[0]
+    _style(at, "👴 Gaby"); _style(at, "🟠 ZE4")
+    assert ze4(at)[0] == choisi                                      # gardé en changeant de bouton
+    assert next(iter(at.session_state["archives"].values()))["tickets"]["ZE4 · Super 4"] == choisi
+    _partir(monkeypatch, at)
+    assert ze4(at)[0] == choisi and not any(x.label.startswith("🔁") for x in at.button)
+
+
+def test_ze4_sans_ordre_et_remise_au_depart(monkeypatch):
+    base = partants_demo()
+    monkeypatch.setitem(globals(), "partants_demo", lambda: base + [dict(base[-1], num=len(base) + i, nom=f"X{i}") for i in (1, 2)])
+    at = ouvrir(monkeypatch, False)
+    _style(at, "🟠 ZE4")
+    avant = [m.value for m in at.markdown if '"n">ZE4<' in m.value]
+    assert "peu importe l'ordre" in avant[0]
+    next(x for x in at.button if x.label.startswith("2e : ")).click().run()
+    assert [m.value for m in at.markdown if '"n">ZE4<' in m.value] != avant
+    next(x for x in at.button if x.label.startswith("↩️")).click().run()
+    assert not at.exception and [m.value for m in at.markdown if '"n">ZE4<' in m.value] == avant

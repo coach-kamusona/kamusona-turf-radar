@@ -89,3 +89,9 @@ et capture figée après départ.
 - 👴 Gaby : ligne « Oubliés par Equidia : … » (figée avec le 📌) ; le bouton 📥 Remplir n'écrit plus la ligne « Gaby: » en double. — Coach Kamusona
 - 4 boutons devant (Logique, Performance, Surprises, Gaby), les 3 autres derrière « ➕ Autres styles » ; tous restent gardés dans les 📌 et le bilan. Texte de Gaby clarifié sans Equidia. — Coach Kamusona
 - 🧭 Déduction : premier bouton, 6 méthodes votent (sans le Hasard) et donnent une seule réponse : solides, à discuter, un oublié, jouer ou passer. Gardée dans les 📌 et comptée à part dans le bilan. 99 tests. — Coach Kamusona
+- 🧭 Déduction : version « avec l'oublié » pour Trio, Tiercé, Quarté, Super 4 et Multi, affichée à côté et comptée à part dans le bilan. — Coach Kamusona
+- 👪 Pair / Impair devant ; presse : 3 réglages (IA, Mélange, Presse) et plus de bouton Calculer ; le compte à rebours de la liste avance tout seul. — Coach Kamusona
+- 👨‍🍳 Recette du Coach : Trio 1 solide + 1 à discuter + l'oublié, Quarté 2+1+1, Quinté 2+2+1. Comptée à part dans le bilan. — Coach Kamusona
+- 👨‍🍳 Recette du Coach pour 5 à 9 partants : 3 forts dans l'ordre + un 4e qui change (2 ZE4) ; comptée à part. Message clair quand il n'y a pas de recette. Rien ne change à partir de 10 partants. — Coach Kamusona
+- 🟠 ZE4 (ZEturf) : on touche un cheval pour le faire avancer, on change le 4e, on remet au départ ; ordre exact de 5 à 9 partants, sans ordre à partir de 10. Le choix du Coach est gardé dans le 📌. — Coach Kamusona
+- Audit du 28/12 : musiques à 2 chiffres, place vide dans l'historique, consensus avec non-partants sur page ZEturf, calibration sur 1 jour, JS inutile retiré. Bonus « rebond » après disqualification refusé. — Coach Kamusona

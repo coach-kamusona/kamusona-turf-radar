@@ -99,3 +99,14 @@ def test_partial_odds_keep_market_and_majority_missing_ignores():
     assert probs[3]==probs[4]
     df.loc[[1,2],"cote"]=None
     assert np.allclose(probabilites(df,1),probabilites(df,0))
+
+
+def test_bilan_non_vide_avec_gaby_et_gaby_auto():
+    from performance import comparable_summary
+    r = lambda c, m, ok: {"Prospectif": True, "Course": c, "Sélection": f"📌 {m} · Trio", "Complet": ok}
+    lignes = comparable_summary([r("A", "Logique", True), r("A", "Performance", False), r("A", "Gaby", True),
+                                 r("B", "Logique", False), r("B", "Performance", False), r("B", "Gaby auto", False),
+                                 r("B", "Déduction oublié", True)])
+    d = {x["Moteur"]: (x["Courses communes"], x["Objectifs complets (%)"]) for x in lignes}
+    assert d == {"Logique": (2, 50.0), "Performance": (2, 0.0), "Gaby": (1, 100.0), "Gaby auto": (1, 0.0),
+                 "Déduction oublié": (1, 100.0)}
